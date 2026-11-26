@@ -96,13 +96,6 @@ export default function PaymentHistoryScreen({ route, navigation }: Props) {
     }, [borrowerId])
   );
 
-  const handleRecordPayment = () => {
-    navigation.navigate('RecordPayment', {
-      borrowerId,
-      borrowerName: summary?.borrower.name || borrowerName,
-    });
-  };
-
   const allTransactions = history?.transactions ?? [];
 
   const availableYears = useMemo(() => {
@@ -152,28 +145,25 @@ export default function PaymentHistoryScreen({ route, navigation }: Props) {
       : MONTHS.find((m) => m.value === selectedMonth)?.label || 'Month';
   const selectedYearLabel = selectedYear === null ? 'All Years' : String(selectedYear);
 
-  const isArchived = Boolean(summary?.borrower.deleted_at);
-  const canRecordPayment = !loading && Boolean(summary) && !isArchived && (summary?.currentBalance ?? 0) > 0;
-
   const renderTransactionCard = (tx: BorrowerTransaction) => {
     const isBorrow = tx.type === 'borrow';
     const isCancelled = tx.isCancelled;
     const accentColor = isCancelled
       ? '#8C827A'
       : isBorrow
-      ? COLORS.primary
-      : COLORS.success;
+        ? COLORS.primary
+        : COLORS.success;
     const badgeBg = isCancelled
       ? '#EAE4DC'
       : isBorrow
-      ? '#FCEAE3'
-      : '#E2F7E6';
+        ? '#FCEAE3'
+        : '#E2F7E6';
     const typeLabel = isBorrow ? 'Borrowed' : 'Payment';
     const typeIconName = isCancelled
       ? 'close-circle-outline'
       : isBorrow
-      ? 'arrow-up-circle-outline'
-      : 'check-circle-outline';
+        ? 'arrow-up-circle-outline'
+        : 'check-circle-outline';
 
     return (
       <View key={`${tx.type}-${tx.id}`} style={styles.timelineItemRow}>
@@ -366,7 +356,7 @@ export default function PaymentHistoryScreen({ route, navigation }: Props) {
         style={styles.scrollView}
         contentContainerStyle={[
           styles.scrollContent,
-          { paddingBottom: canRecordPayment ? insets.bottom + 96 : insets.bottom + 32 },
+          { paddingBottom: insets.bottom + 24 },
         ]}
         showsVerticalScrollIndicator={false}
       >
@@ -599,30 +589,6 @@ export default function PaymentHistoryScreen({ route, navigation }: Props) {
           )}
         </View>
       </ScrollView>
-
-      {/* 6. Primary Action Button (hidden when no outstanding balance or archived) */}
-      {canRecordPayment && (
-        <View
-          style={[
-            styles.actionButtonContainer,
-            { bottom: insets.bottom + 16 },
-          ]}
-        >
-          <TouchableOpacity
-            style={styles.recordAnotherBtn}
-            activeOpacity={0.85}
-            onPress={handleRecordPayment}
-          >
-            <MaterialCommunityIcons
-              name="cash-register"
-              size={20}
-              color="#FFFFFF"
-              style={styles.btnIcon}
-            />
-            <Text style={styles.recordAnotherBtnText}>Record Payment</Text>
-          </TouchableOpacity>
-        </View>
-      )}
 
       {/* Month Picker Modal */}
       <Modal
@@ -1169,35 +1135,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: COLORS.textMuted,
     lineHeight: 17,
-  },
-
-  // ── Action Button ──
-  actionButtonContainer: {
-    position: 'absolute',
-    left: SPACING.lg,
-    right: SPACING.lg,
-  },
-  recordAnotherBtn: {
-    backgroundColor: COLORS.primary,
-    borderRadius: ROUNDS.full,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 15,
-    minHeight: 52,
-    shadowColor: COLORS.primary,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.25,
-    shadowRadius: 5,
-    elevation: 4,
-  },
-  btnIcon: {
-    marginRight: SPACING.xs,
-  },
-  recordAnotherBtnText: {
-    color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: 'bold',
   },
 
   // ── Empty State ──

@@ -107,12 +107,7 @@ export default function LedgerScreen({ navigation }: any) {
       >
         {/* Subheader Title */}
         <View style={styles.subheader}>
-          <View style={styles.subheaderLeft}>
-            <Text style={styles.subheaderTitle}>Ledger</Text>
-          </View>
-          <TouchableOpacity style={styles.historyBtn} onPress={handleViewAllActivity}>
-            <FeatureIcon feature="ledger" size={22} color={COLORS.text} />
-          </TouchableOpacity>
+          <Text style={styles.subheaderTitle}>Ledger</Text>
         </View>
 
         {/* 2. Search Bar */}
@@ -310,24 +305,12 @@ const styles = StyleSheet.create({
   subheader: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
     marginBottom: SPACING.md,
-  },
-  subheaderLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flex: 1,
-  },
-  backButton: {
-    marginRight: SPACING.md,
   },
   subheaderTitle: {
     fontSize: 22,
     fontWeight: 'bold',
     color: COLORS.text,
-  },
-  historyBtn: {
-    padding: SPACING.xs,
   },
 
   // ── Search Bar ──

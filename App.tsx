@@ -2,11 +2,12 @@ import React, { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import AppNavigator from './src/navigation/AppNavigator';
+import SplashScreen from './src/screens/Splash/SplashScreen';
 import { initDatabase } from './src/database';
-import { COLORS } from './src/theme';
 
 export default function App() {
   const [dbReady, setDbReady] = useState(false);
+  const [splashVisible, setSplashVisible] = useState(true);
 
   useEffect(() => {
     // Must fully initialize database BEFORE allowing any screen to render
@@ -27,22 +28,24 @@ export default function App() {
       });
   }, []);
 
-  // Wait for SQLite initialization and migrations before mounting screens,
-  // using the app's background color to prevent any white flash on startup.
-  if (!dbReady) {
-    return <View style={styles.initializingContainer} />;
-  }
-
   return (
     <SafeAreaProvider>
-      <AppNavigator />
+      <View style={styles.root}>
+        {dbReady && <AppNavigator />}
+        {splashVisible && (
+          <SplashScreen
+            isReady={dbReady}
+            onFinish={() => setSplashVisible(false)}
+          />
+        )}
+      </View>
     </SafeAreaProvider>
   );
 }
 
 const styles = StyleSheet.create({
-  initializingContainer: {
+  root: {
     flex: 1,
-    backgroundColor: COLORS.background,
+    backgroundColor: '#FFFFFF',
   },
 });
