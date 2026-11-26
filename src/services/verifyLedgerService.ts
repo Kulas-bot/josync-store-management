@@ -141,13 +141,29 @@ export async function runLedgerServiceVerification(): Promise<boolean> {
     }
     console.log('✔ [15] Balance updated correctly when payments exist (₱418.00).');
 
-    // 16. Verify deleted borrowed items are excluded from active balance
-    await borrowerService.deleteBorrowedItem(extraItem.id);
-    const balanceAfterItemDelete = await borrowerService.getCurrentBalance(borrower.id);
-    if (balanceAfterItemDelete !== 318.00) {
-      throw new Error(`Balance after borrowed item deletion mismatch: ${balanceAfterItemDelete}`);
+    // 16. Verify finalized borrowed items are immutable
+    let blockedMutation = false;
+    try {
+      await borrowerService.deleteBorrowedItem(extraItem.id);
+    } catch {
+      blockedMutation = true;
     }
-    console.log('✔ [16] Deleted borrowed item excluded from active balance correctly (₱318.00).');
+    if (!blockedMutation) {
+      throw new Error('Finalized borrowed item deletion should have been blocked');
+    }
+    const balanceAfterBlockedDelete = await borrowerService.getCurrentBalance(borrower.id);
+    if (balanceAfterBlockedDelete !== 418.00) {
+      throw new Error(`Balance changed unexpectedly after blocked delete: ${balanceAfterBlockedDelete}`);
+    }
+    console.log('✔ [16] Finalized borrowed item immutability enforced correctly (₱418.00).');
+
+    // Pay off remaining balance so borrower can be archived cleanly
+    await paymentRepository.createPayment(
+      borrower.id,
+      418.00,
+      new Date().toISOString().split('T')[0],
+      'Final settlement'
+    );
 
     // 17. Verify deleted borrowers are excluded from normal lists
     const beforeCount = (await borrowerService.getAllBorrowers()).length;
@@ -170,7 +186,7 @@ export async function runLedgerServiceVerification(): Promise<boolean> {
     // 19. Verify borrower summary data
     // Fetch summary for borrower (since borrower is soft deleted, query by repository directly or service)
     const summary = await borrowerService.getBorrowerSummary(borrower.id);
-    if (summary.totalBorrowed !== 518.00 || summary.totalPayments !== 200.00 || summary.currentBalance !== 318.00) {
+    if (summary.totalBorrowed !== 618.00 || summary.totalPayments !== 618.00 || summary.currentBalance !== 0) {
       throw new Error('Summary data mismatch');
     }
     console.log('✔ [19] Borrower summary data verified successfully:', summary);

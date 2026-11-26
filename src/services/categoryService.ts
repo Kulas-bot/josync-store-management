@@ -2,7 +2,7 @@ import { categoryRepository } from '../repository/categoryRepository';
 import { Category } from '../types/db';
 
 export const categoryService = {
-  async createCategory(name: string): Promise<Category> {
+  async createCategory(name: string, icon?: string | null): Promise<Category> {
     const trimmedName = name.trim();
     if (!trimmedName) {
       throw new Error('Category name is required.');
@@ -17,7 +17,7 @@ export const categoryService = {
       throw new Error(`Category "${trimmedName}" already exists.`);
     }
 
-    return await categoryRepository.createCategory(trimmedName);
+    return await categoryRepository.createCategory(trimmedName, icon);
   },
 
   async getCategoryById(id: string): Promise<Category | null> {
@@ -31,7 +31,7 @@ export const categoryService = {
     return await categoryRepository.getAllCategories();
   },
 
-  async updateCategory(id: string, name: string): Promise<void> {
+  async updateCategory(id: string, name: string, icon?: string | null): Promise<void> {
     const trimmedName = name.trim();
     if (!trimmedName) {
       throw new Error('Category name is required.');
@@ -51,7 +51,7 @@ export const categoryService = {
       throw new Error(`Category "${trimmedName}" already exists.`);
     }
 
-    await categoryRepository.updateCategory(id, trimmedName);
+    await categoryRepository.updateCategory(id, trimmedName, icon);
   },
 
   async deleteCategory(id: string): Promise<void> {

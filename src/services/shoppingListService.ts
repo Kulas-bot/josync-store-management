@@ -1,8 +1,10 @@
+import { runInTransaction } from '../database';
 import { shoppingListRepository } from '../repository/shoppingListRepository';
 import { shoppingListItemRepository } from '../repository/shoppingListItemRepository';
 import { productRepository } from '../repository/productRepository';
 import { storeRepository } from '../repository/storeRepository';
 import { categoryRepository } from '../repository/categoryRepository';
+import { productService } from './productService';
 import { ShoppingList, ShoppingListItem } from '../types/db';
 
 export interface ShoppingListSummary {
@@ -183,13 +185,89 @@ export const shoppingListService = {
     };
   },
 
+  /**
+   * Completes shopping only for a specific store's items within an active list.
+   * Replenishes each selected product to 'high' stock and marks those items purchased,
+   * without modifying other stores' items or finalizing the overall shopping list.
+   */
+  async completeStoreItems(
+    shoppingListId: string,
+    itemIds: string[]
+  ): Promise<{ completedCount: number }> {
+    return await runInTransaction(async () => {
+      const list = await shoppingListRepository.getShoppingListById(shoppingListId);
+      if (!list) {
+        throw new Error('Shopping list could not be found.');
+      }
+
+      if (list.status === 'completed') {
+        throw new Error('Shopping list is already completed.');
+      }
+
+      const targetIdSet = new Set(itemIds);
+      const listItems = await shoppingListItemRepository.getItemsByShoppingList(shoppingListId);
+      const storeItems = listItems.filter((item) => targetIdSet.has(item.id));
+
+      for (const item of storeItems) {
+        await productService.updateStockStatus(item.product_id, 'high', true);
+        if (item.purchased === 0) {
+          await shoppingListItemRepository.markItemAsPurchased(item.id, true);
+        }
+      }
+
+      return { completedCount: storeItems.length };
+    });
+  },
+
+  /**
+   * Finalizes the entire active shopping session atomically:
+   * replenishes all products on the list to 'high', marks any remaining unchecked
+   * items as purchased, and sets the shopping list status to 'completed'.
+   */
+  async finalizeShoppingSession(
+    shoppingListId: string
+  ): Promise<{ completed: boolean; unpurchasedCount: number }> {
+    return await runInTransaction(async () => {
+      const list = await shoppingListRepository.getShoppingListById(shoppingListId);
+      if (!list) {
+        throw new Error('Shopping list could not be found.');
+      }
+
+      if (list.status === 'completed') {
+        throw new Error('Shopping list is already completed.');
+      }
+
+      const items = await shoppingListItemRepository.getItemsByShoppingList(shoppingListId);
+      const unpurchasedCount = items.filter((i) => i.purchased === 0).length;
+
+      for (const item of items) {
+        await productService.updateStockStatus(item.product_id, 'high', true);
+        if (item.purchased === 0) {
+          await shoppingListItemRepository.markItemAsPurchased(item.id, true);
+        }
+      }
+
+      await shoppingListRepository.updateShoppingList(shoppingListId, { status: 'completed' });
+
+      return {
+        completed: true,
+        unpurchasedCount,
+      };
+    });
+  },
+
+  async getActiveShoppingListDependencyCount(productId: string): Promise<number> {
+    return await shoppingListItemRepository.getActiveShoppingListDependencyCount(productId);
+  },
+
+  async getActiveShoppingListProductIds(): Promise<Set<string>> {
+    const ids = await shoppingListItemRepository.getActiveShoppingListProductIds();
+    return new Set(ids);
+  },
+
   async isProductOnActiveShoppingList(productId: string): Promise<boolean> {
-    const activeList = await shoppingListRepository.getActiveShoppingList();
-    if (!activeList) {
-      return false;
-    }
-    const items = await shoppingListItemRepository.getItemsByShoppingList(activeList.id);
-    return items.some((i) => i.product_id === productId);
+    const count = await this.getActiveShoppingListDependencyCount(productId);
+    return count > 0;
   },
 
   async getShoppingListSummary(shoppingListId: string): Promise<ShoppingListSummary> {
@@ -233,7 +311,7 @@ export const shoppingListService = {
 
       let group = groupMap.get(groupKey);
       if (!group) {
-        let storeName = 'Walang Nakatalagang Tindahan';
+        let storeName = 'No Assigned Store';
         if (storeId && storeMap.has(storeId)) {
           storeName = storeMap.get(storeId)!;
         }

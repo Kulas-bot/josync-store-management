@@ -3,7 +3,6 @@ import {
   StyleSheet,
   Text,
   View,
-  ScrollView,
   TouchableOpacity,
   TextInput,
   Platform,
@@ -21,6 +20,7 @@ import {
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useFocusEffect } from '@react-navigation/native';
 import HeaderBar from '../../components/HeaderBar';
+import KeyboardAwareScrollView from '../../components/KeyboardAwareScrollView';
 import { COLORS, SPACING, ROUNDS } from '../../theme';
 import { RootStackParamList } from '../../navigation/AppNavigator';
 import { dailySalesService } from '../../services/dailySalesService';
@@ -97,7 +97,7 @@ export default function SalesScreen({ navigation }: Props) {
   const handleSave = async () => {
     const amount = parseFloat(salesAmount);
     if (isNaN(amount) || amount < 0) {
-      Alert.alert('Maling Halaga', 'Mangyaring maglagay ng tamang halaga ng benta.');
+      Alert.alert('Invalid Amount', 'Please enter a valid sales amount.');
       return;
     }
 
@@ -112,18 +112,18 @@ export default function SalesScreen({ navigation }: Props) {
         setShowSuccess(false);
       }, 4000);
     } catch (error: any) {
-      Alert.alert('Error', error.message || 'Error sa pagtala ng benta.');
+      Alert.alert('Error', error.message || 'Could not save sales.');
     }
   };
 
   const handleRequestNewAmount = () => {
     Alert.alert(
-      'Bagong halaga ng benta?',
-      'May naitala nang benta para sa ngayong araw. Gusto mo bang maglagay ng bagong halaga?',
+      'Enter new sales amount?',
+      'Sales have already been recorded for today. Would you like to enter a new amount?',
       [
-        { text: 'Kanselahin', style: 'cancel' },
+        { text: 'Cancel', style: 'cancel' },
         {
-          text: 'Oo, Maglagay',
+          text: 'Yes, Update',
           onPress: () => setIsEditing(true),
         },
       ]
@@ -147,18 +147,16 @@ export default function SalesScreen({ navigation }: Props) {
       {/* 1. Header Bar */}
       <HeaderBar onBack={() => navigation.goBack()} />
 
-      <ScrollView
+      <KeyboardAwareScrollView
         style={styles.scrollView}
         contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
       >
         {/* 2. Subheader Area */}
         <View style={styles.subheader}>
           <View style={styles.subheaderLeft}>
             <View style={styles.subheaderTitleContainer}>
-              <Text style={styles.subheaderTitle}>Benta Ngayon</Text>
-              <Text style={styles.subheaderSubtitle}>Itala ang kabuuang benta ngayong araw</Text>
+              <Text style={styles.subheaderTitle}>Today's Sales</Text>
+              <Text style={styles.subheaderSubtitle}>Record your total sales for today</Text>
             </View>
           </View>
 
@@ -166,12 +164,12 @@ export default function SalesScreen({ navigation }: Props) {
 
         {/* 3. Date Summary Card */}
         <View style={styles.dateSummaryCard}>
-          <Text style={styles.weekdayText}>{dateDisplay.weekday || 'NGAYON'}</Text>
+          <Text style={styles.weekdayText}>{dateDisplay.weekday || 'TODAY'}</Text>
           <Text style={styles.dateText}>{dateDisplay.fullDate || 'Loading date...'}</Text>
 
           <View style={styles.infoBadge}>
             <MaterialCommunityIcons name="information-outline" size={14} color="#FFFFFF" />
-            <Text style={styles.infoBadgeText}>Ilagay ang kabuuang benta ngayong araw.</Text>
+            <Text style={styles.infoBadgeText}>Enter your total sales for today.</Text>
           </View>
         </View>
 
@@ -184,21 +182,21 @@ export default function SalesScreen({ navigation }: Props) {
               <>
                 {/* Confirmed Daily Sales View */}
                 <View style={[styles.card, styles.confirmedCard]}>
-                  <Text style={styles.fieldLabel}>Benta Ngayong Araw</Text>
+                  <Text style={styles.fieldLabel}>Today's Sales</Text>
                   <Text style={styles.confirmedAmount}>
                     ₱{parseFloat(salesAmount || '0').toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </Text>
 
                   {originalNotes ? (
                     <View style={styles.confirmedNotesContainer}>
-                      <Text style={styles.confirmedNotesLabel}>Mga Tala:</Text>
+                      <Text style={styles.confirmedNotesLabel}>Notes:</Text>
                       <Text style={styles.confirmedNotesText}>{originalNotes}</Text>
                     </View>
                   ) : null}
 
                   <View style={styles.confirmedBadge}>
                     <MaterialCommunityIcons name="check-circle" size={16} color="#2D8A4E" style={{ marginRight: 6 }} />
-                    <Text style={styles.confirmedBadgeText}>Naitala na ang benta ngayong araw.</Text>
+                    <Text style={styles.confirmedBadgeText}>Today's sales have been recorded.</Text>
                   </View>
                 </View>
 
@@ -207,7 +205,7 @@ export default function SalesScreen({ navigation }: Props) {
                   <View style={styles.successBanner}>
                     <MaterialCommunityIcons name="check" size={18} color="#2D8A4E" />
                     <Text style={styles.successBannerText}>
-                      Matagumpay na naitala ang benta ngayong araw.
+                      Today's sales were saved successfully.
                     </Text>
                   </View>
                 )}
@@ -225,7 +223,7 @@ export default function SalesScreen({ navigation }: Props) {
                       color="#FFFFFF"
                       style={styles.saveIcon}
                     />
-                    <Text style={styles.saveButtonText}>Maglagay ng Bagong Halaga</Text>
+                    <Text style={styles.saveButtonText}>Update Sales Amount</Text>
                   </TouchableOpacity>
 
                   <TouchableOpacity
@@ -239,7 +237,7 @@ export default function SalesScreen({ navigation }: Props) {
                       color={COLORS.primary}
                       style={styles.historyLinkIcon}
                     />
-                    <Text style={styles.historyLinkText}>Tingnan ang Kasaysayan</Text>
+                    <Text style={styles.historyLinkText}>View Sales History</Text>
                   </TouchableOpacity>
                 </View>
               </>
@@ -247,7 +245,7 @@ export default function SalesScreen({ navigation }: Props) {
               <>
                 {/* Editable form state */}
                 <View style={styles.card}>
-                  <Text style={styles.fieldLabel}>Kabuuang Benta</Text>
+                  <Text style={styles.fieldLabel}>Total Sales</Text>
                   <View style={styles.salesInputRow}>
                     <Text style={styles.currencySymbol}>₱</Text>
                     <TextInput
@@ -270,14 +268,14 @@ export default function SalesScreen({ navigation }: Props) {
                 <View style={styles.card}>
                   <View style={styles.fieldLabelRow}>
                     <MaterialCommunityIcons name="note-text-outline" size={16} color={COLORS.text} />
-                    <Text style={styles.fieldLabel}>Mga Tala (Opsyonal)</Text>
+                    <Text style={styles.fieldLabel}>Notes (Optional)</Text>
                   </View>
                   <TextInput
                     style={styles.notesInput}
                     multiline
                     numberOfLines={3}
                     maxLength={150}
-                    placeholder="Halimbawa: Maraming bumili dahil may activity sa school."
+                    placeholder="e.g. Busy day because of a school event."
                     placeholderTextColor={COLORS.textMuted}
                     value={notes}
                     onChangeText={setNotes}
@@ -289,7 +287,7 @@ export default function SalesScreen({ navigation }: Props) {
                   <View style={styles.successBanner}>
                     <MaterialCommunityIcons name="check" size={18} color="#2D8A4E" />
                     <Text style={styles.successBannerText}>
-                      Matagumpay na naitala ang benta ngayong araw.
+                      Today's sales were saved successfully.
                     </Text>
                   </View>
                 )}
@@ -307,7 +305,7 @@ export default function SalesScreen({ navigation }: Props) {
                       color="#FFFFFF"
                       style={styles.saveIcon}
                     />
-                    <Text style={styles.saveButtonText}>I-save ang Benta Ngayon</Text>
+                    <Text style={styles.saveButtonText}>Save Today's Sales</Text>
                   </TouchableOpacity>
 
                   {hasSavedTodaySales && (
@@ -316,7 +314,7 @@ export default function SalesScreen({ navigation }: Props) {
                       activeOpacity={0.75}
                       onPress={handleCancelEdit}
                     >
-                      <Text style={styles.cancelButtonText}>Kanselahin ang Pag-edit</Text>
+                      <Text style={styles.cancelButtonText}>Cancel</Text>
                     </TouchableOpacity>
                   )}
 
@@ -331,7 +329,7 @@ export default function SalesScreen({ navigation }: Props) {
                       color={COLORS.primary}
                       style={styles.historyLinkIcon}
                     />
-                    <Text style={styles.historyLinkText}>Tingnan ang Kasaysayan</Text>
+                    <Text style={styles.historyLinkText}>View Sales History</Text>
                   </TouchableOpacity>
                 </View>
               </>
@@ -342,7 +340,7 @@ export default function SalesScreen({ navigation }: Props) {
 
         {/* Spacer for bottom navigation */}
         <View style={{ height: 100 }} />
-      </ScrollView>
+      </KeyboardAwareScrollView>
 
       <BottomTabBar activeTab="Home" navigation={navigation} />
     </SafeAreaView>

@@ -3,15 +3,16 @@ import { Category, Product } from '../types/db';
 import { generateUUID } from '../utils/uuid';
 
 export const categoryRepository = {
-  async createCategory(name: string): Promise<Category> {
+  async createCategory(name: string, icon?: string | null): Promise<Category> {
     const db = getDatabase();
     const id = generateUUID();
     const now = new Date().toISOString();
+    const iconValue = icon ?? null;
     
     await db.runAsync(
-      `INSERT INTO categories (id, name, created_at, updated_at, deleted_at)
-       VALUES (?, ?, ?, ?, NULL);`,
-      [id, name, now, now]
+      `INSERT INTO categories (id, name, icon, created_at, updated_at, deleted_at)
+       VALUES (?, ?, ?, ?, ?, NULL);`,
+      [id, name, iconValue, now, now]
     );
 
     const category = await this.getCategoryById(id);
@@ -38,13 +39,19 @@ export const categoryRepository = {
     return results;
   },
 
-  async updateCategory(id: string, name: string): Promise<void> {
+  async updateCategory(id: string, name: string, icon?: string | null): Promise<void> {
     const db = getDatabase();
     const now = new Date().toISOString();
-    const result = await db.runAsync(
-      `UPDATE categories SET name = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL;`,
-      [name, now, id]
-    );
+    const result =
+      icon !== undefined
+        ? await db.runAsync(
+            `UPDATE categories SET name = ?, icon = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL;`,
+            [name, icon, now, id]
+          )
+        : await db.runAsync(
+            `UPDATE categories SET name = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL;`,
+            [name, now, id]
+          );
     if (result.changes === 0) {
       throw new Error(`Failed to update category: Category not found or already deleted.`);
     }

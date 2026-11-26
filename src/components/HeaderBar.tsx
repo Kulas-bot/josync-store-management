@@ -1,15 +1,32 @@
 import React from 'react';
-import { StyleSheet, View, Text, TouchableOpacity, Platform } from 'react-native';
+import { StyleSheet, View, Text, TouchableOpacity } from 'react-native';
 import { FontAwesome5, Ionicons } from '@expo/vector-icons';
-import { COLORS, SPACING, ROUNDS } from '../theme';
+import { useNavigation } from '@react-navigation/native';
+import { COLORS, SPACING } from '../theme';
 
 interface HeaderBarProps {
   onBack?: () => void;
   showBack?: boolean;
   showProfile?: boolean;
+  onProfilePress?: () => void;
 }
 
-export default function HeaderBar({ onBack, showBack = true, showProfile = true }: HeaderBarProps) {
+export default function HeaderBar({
+  onBack,
+  showBack = true,
+  showProfile = true,
+  onProfilePress,
+}: HeaderBarProps) {
+  const navigation = useNavigation<any>();
+
+  const handleProfilePress = () => {
+    if (onProfilePress) {
+      onProfilePress();
+      return;
+    }
+    navigation.navigate('Settings');
+  };
+
   return (
     <View style={styles.headerBar}>
       <View style={styles.headerLeft}>
@@ -18,6 +35,8 @@ export default function HeaderBar({ onBack, showBack = true, showProfile = true 
             onPress={onBack}
             hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
             style={styles.backButton}
+            accessibilityRole="button"
+            accessibilityLabel="Go back"
           >
             <Ionicons name="chevron-back" size={22} color={COLORS.primary} />
           </TouchableOpacity>
@@ -26,9 +45,16 @@ export default function HeaderBar({ onBack, showBack = true, showProfile = true 
         <Text style={styles.logoText}>JoSync</Text>
       </View>
       {showProfile && (
-        <View style={styles.avatarContainer}>
+        <TouchableOpacity
+          style={styles.avatarContainer}
+          activeOpacity={0.8}
+          onPress={handleProfilePress}
+          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          accessibilityRole="button"
+          accessibilityLabel="Store Settings and Backup"
+        >
           <Ionicons name="person" size={17} color="#FFFFFF" />
-        </View>
+        </TouchableOpacity>
       )}
     </View>
   );
@@ -57,9 +83,9 @@ const styles = StyleSheet.create({
     color: COLORS.primary,
   },
   avatarContainer: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     backgroundColor: COLORS.primary,
     alignItems: 'center',
     justifyContent: 'center',

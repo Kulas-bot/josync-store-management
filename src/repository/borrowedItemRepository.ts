@@ -1,6 +1,7 @@
 import { getDatabase } from '../database';
 import { BorrowedItem } from '../types/db';
 import { generateUUID } from '../utils/uuid';
+import { getTodayPHDateString } from '../utils/date';
 
 export const borrowedItemRepository = {
   async createBorrowedItem(
@@ -16,7 +17,7 @@ export const borrowedItemRepository = {
     const db = getDatabase();
     const id = generateUUID();
     const now = new Date().toISOString();
-    const finalBorrowedAt = borrowedAt ?? now;
+    const finalBorrowedAt = borrowedAt ?? getTodayPHDateString();
 
     await db.runAsync(
       `INSERT INTO borrowed_items (
@@ -53,52 +54,46 @@ export const borrowedItemRepository = {
     return result;
   },
 
+  async getBorrowedItemByIdIncludingCancelled(id: string): Promise<BorrowedItem | null> {
+    const db = getDatabase();
+    const result = await db.getFirstAsync<BorrowedItem>(
+      `SELECT * FROM borrowed_items WHERE id = ?;`,
+      [id]
+    );
+    return result;
+  },
+
   async getBorrowedItemsByBorrower(borrowerId: string): Promise<BorrowedItem[]> {
     const db = getDatabase();
     const results = await db.getAllAsync<BorrowedItem>(
-      `SELECT * FROM borrowed_items WHERE borrower_id = ? AND deleted_at IS NULL ORDER BY borrowed_at DESC;`,
+      `SELECT * FROM borrowed_items WHERE borrower_id = ? AND deleted_at IS NULL ORDER BY borrowed_at DESC, created_at DESC;`,
+      [borrowerId]
+    );
+    return results;
+  },
+
+  async getAllBorrowedItemsByBorrowerIncludingCancelled(borrowerId: string): Promise<BorrowedItem[]> {
+    const db = getDatabase();
+    const results = await db.getAllAsync<BorrowedItem>(
+      `SELECT * FROM borrowed_items WHERE borrower_id = ? ORDER BY borrowed_at DESC, created_at DESC;`,
       [borrowerId]
     );
     return results;
   },
 
   async updateBorrowedItem(
-    id: string,
-    updates: Partial<Pick<BorrowedItem, 'item_name' | 'amount' | 'notes'>>
+    _id: string,
+    _updates: Partial<Pick<BorrowedItem, 'item_name' | 'amount' | 'borrowed_at' | 'notes' | 'quantity'>>
   ): Promise<void> {
-    const db = getDatabase();
-    const now = new Date().toISOString();
-
-    const existing = await this.getBorrowedItemById(id);
-    if (!existing) {
-      throw new Error(`Failed to update borrowed item: Item not found or already deleted.`);
-    }
-
-    const itemName = updates.item_name ?? existing.item_name;
-    const amount = updates.amount ?? existing.amount;
-    const notes = updates.notes !== undefined ? updates.notes : existing.notes;
-
-    const result = await db.runAsync(
-      `UPDATE borrowed_items SET item_name = ?, amount = ?, notes = ?, updated_at = ?
-       WHERE id = ? AND deleted_at IS NULL;`,
-      [itemName, amount, notes, now, id]
-    );
-
-    if (result.changes === 0) {
-      throw new Error(`Failed to update borrowed item: Item not found or already deleted.`);
-    }
+    throw new Error('Finalized borrowing transactions are read-only and cannot be edited.');
   },
 
-  async deleteBorrowedItem(id: string): Promise<void> {
-    const db = getDatabase();
-    const now = new Date().toISOString();
-    const result = await db.runAsync(
-      `UPDATE borrowed_items SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL;`,
-      [now, now, id]
-    );
-    if (result.changes === 0) {
-      throw new Error(`Failed to delete borrowed item: Item not found or already deleted.`);
-    }
+  async cancelBorrowedItem(_id: string, _cancellationReason?: string | null): Promise<void> {
+    throw new Error('Finalized borrowing transactions are immutable and cannot be cancelled.');
+  },
+
+  async deleteBorrowedItem(_id: string): Promise<void> {
+    throw new Error('Finalized borrowing transactions are immutable and cannot be deleted.');
   },
 
   async getAllBorrowedItems(): Promise<BorrowedItem[]> {

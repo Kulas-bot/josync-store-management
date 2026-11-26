@@ -52,6 +52,44 @@ export const shoppingListItemRepository = {
     return results;
   },
 
+  /**
+   * Counts active, uncompleted shopping list references for a given product across
+   * all active (non-deleted, status = 'active') shopping lists.
+   */
+  async getActiveShoppingListDependencyCount(productId: string): Promise<number> {
+    const db = getDatabase();
+    const row = await db.getFirstAsync<{ count: number }>(
+      `SELECT COUNT(*) AS count
+       FROM shopping_list_items sli
+       INNER JOIN shopping_lists sl ON sl.id = sli.shopping_list_id
+       WHERE sli.product_id = ?
+         AND sli.deleted_at IS NULL
+         AND sli.purchased = 0
+         AND sl.deleted_at IS NULL
+         AND sl.status = 'active';`,
+      [productId]
+    );
+    return row?.count ?? 0;
+  },
+
+  /**
+   * Returns all product IDs that currently have at least one active, uncompleted
+   * entry in an active shopping list.
+   */
+  async getActiveShoppingListProductIds(): Promise<string[]> {
+    const db = getDatabase();
+    const rows = await db.getAllAsync<{ product_id: string }>(
+      `SELECT DISTINCT sli.product_id
+       FROM shopping_list_items sli
+       INNER JOIN shopping_lists sl ON sl.id = sli.shopping_list_id
+       WHERE sli.deleted_at IS NULL
+         AND sli.purchased = 0
+         AND sl.deleted_at IS NULL
+         AND sl.status = 'active';`
+    );
+    return rows.map((r) => r.product_id);
+  },
+
   async updateShoppingListItem(id: string, updates: Partial<Pick<ShoppingListItem, 'purchased'>>): Promise<void> {
     const db = getDatabase();
     const now = new Date().toISOString();

@@ -68,8 +68,8 @@ export default function SalesHistoryScreen({ navigation }: Props) {
       >
         {/* Subheader */}
         <View style={styles.subheader}>
-          <Text style={styles.subheaderTitle}>Kasaysayan ng Benta</Text>
-          <Text style={styles.subheaderSubtitle}>Makita ang mga dating naitalang benta kada araw</Text>
+          <Text style={styles.subheaderTitle}>Sales History</Text>
+          <Text style={styles.subheaderSubtitle}>View your past daily sales records</Text>
         </View>
 
         {loading ? (
@@ -77,7 +77,7 @@ export default function SalesHistoryScreen({ navigation }: Props) {
         ) : salesHistory.length === 0 ? (
           <View style={styles.emptyState}>
             <MaterialCommunityIcons name="calendar-blank" size={64} color={COLORS.textMuted} />
-            <Text style={styles.emptyText}>Wala pang naitalang benta.</Text>
+            <Text style={styles.emptyText}>No sales recorded yet.</Text>
           </View>
         ) : (
           <View style={styles.listContainer}>
@@ -91,7 +91,7 @@ export default function SalesHistoryScreen({ navigation }: Props) {
                 </View>
                 {item.notes ? (
                   <View style={styles.notesContainer}>
-                    <Text style={styles.notesLabel}>Mga Tala:</Text>
+                    <Text style={styles.notesLabel}>Notes:</Text>
                     <Text style={styles.notesText}>{item.notes}</Text>
                   </View>
                 ) : null}

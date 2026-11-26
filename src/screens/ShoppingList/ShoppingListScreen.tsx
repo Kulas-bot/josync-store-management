@@ -22,9 +22,9 @@ import { useFocusEffect } from '@react-navigation/native';
 import { RootStackParamList } from '../../navigation/AppNavigator';
 import BottomTabBar, { useBottomBarHeight } from '../../components/BottomTabBar';
 import HeaderBar from '../../components/HeaderBar';
+import FeatureIcon from '../../components/FeatureIcon';
 import { COLORS, SPACING, ROUNDS } from '../../theme';
 import { shoppingListService, StoreShoppingGroup, StoreShoppingItem } from '../../services/shoppingListService';
-import { productService } from '../../services/productService';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'ShoppingList'>;
 
@@ -61,32 +61,18 @@ export default function ShoppingListScreen({ navigation }: Props) {
   const lowStockCount = allItems.filter((p) => p.statusAtCreation === 'low').length;
   const outOfStockCount = allItems.filter((p) => p.statusAtCreation === 'out').length;
   const purchasedCount = allItems.filter((p) => p.purchased).length;
+  const unpurchasedCount = totalProducts - purchasedCount;
 
-  const executeCompletion = async (itemsToComplete: StoreShoppingItem[]) => {
+  const executeOverallCompletion = async () => {
     if (!listId) return;
 
     try {
       setLoading(true);
-
-      // 1. Update stock status of all specified products to 'high' (Marami)
-      for (const item of itemsToComplete) {
-        await productService.updateStockStatus(item.productId, 'high', true);
-      }
-
-      // 2. Mark any unchecked item as purchased in the database
-      for (const item of itemsToComplete) {
-        if (!item.purchased) {
-          await shoppingListService.markItemAsPurchased(item.id, true);
-        }
-      }
-
-      // 3. Complete the active shopping list
-      await shoppingListService.completeShoppingList(listId);
-
+      await shoppingListService.finalizeShoppingSession(listId);
       setModalVisible(false);
       navigation.navigate('Dashboard');
     } catch (error: any) {
-      Alert.alert('Error', error.message || 'Hindi matapos ang pagbili.');
+      Alert.alert('Error', error.message || 'Could not complete shopping.');
     } finally {
       setLoading(false);
     }
@@ -98,16 +84,16 @@ export default function ShoppingListScreen({ navigation }: Props) {
     const hasUnchecked = allItems.some((p) => !p.purchased);
 
     if (hasUnchecked) {
-      // Case 2: Some products are unchecked -> Show confirmation dialog
+      // Some products are still unchecked -> Show confirmation dialog before finalizing the whole session
       setModalVisible(true);
     } else {
-      // Case 1: All products are checked -> Complete directly without confirmation dialog
-      await executeCompletion(allItems);
+      // All products are checked -> Finalize the shopping session directly
+      await executeOverallCompletion();
     }
   };
 
   const handleConfirmAllPurchased = async () => {
-    await executeCompletion(allItems);
+    await executeOverallCompletion();
   };
 
   const handleStorePress = (group: StoreShoppingGroup) => {
@@ -134,14 +120,14 @@ export default function ShoppingListScreen({ navigation }: Props) {
         {/* 2. Subheader Area */}
         <View style={styles.subheader}>
           <View style={styles.subheaderLeft}>
-            <Text style={styles.planLabel}>BIBILHIN SA SABADO</Text>
-            <Text style={styles.subheaderTitle}>Listahan ng Bibilhin</Text>
+            <Text style={styles.planLabel}>RESTOCK PLAN</Text>
+            <Text style={styles.subheaderTitle}>Shopping List</Text>
             <Text style={styles.subheaderSubtitle}>
-              Naka-grupo ayon sa tindahan kung saan ito binibili. Pumili ng tindahan para makita ang mga bibilhin.
+              Grouped by store where items are bought. Select a store to view items to buy.
             </Text>
           </View>
           <View style={styles.basketIconCircle}>
-            <FontAwesome5 name="shopping-basket" size={20} color={COLORS.primary} />
+            <FeatureIcon feature="shoppingList" size={22} color={COLORS.primary} />
           </View>
         </View>
 
@@ -155,14 +141,16 @@ export default function ShoppingListScreen({ navigation }: Props) {
                 <Text style={styles.summaryBadgeText}>{totalProducts}</Text>
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.summaryTitle}>Kabuuang Paninda</Text>
+                <Text style={styles.summaryTitle}>Total Items</Text>
                 <Text style={styles.summarySubtitle}>
-                  {purchasedCount > 0 ? `${purchasedCount} ng ${totalProducts} ang nabili na` : 'Handa nang bilhin'}
+                  {purchasedCount > 0 ? `${purchasedCount} of ${totalProducts} purchased` : 'Ready to shop'}
                 </Text>
               </View>
               {storeGroups.length > 0 && (
                 <View style={styles.storeCountBadge}>
-                  <Text style={styles.storeCountBadgeText}>{storeGroups.length} tindahan</Text>
+                  <Text style={styles.storeCountBadgeText}>
+                    {storeGroups.length} {storeGroups.length === 1 ? 'store' : 'stores'}
+                  </Text>
                 </View>
               )}
             </View>
@@ -172,27 +160,27 @@ export default function ShoppingListScreen({ navigation }: Props) {
               {/* Card 1: Low Stock */}
               <View style={styles.statCard}>
                 <Text style={styles.statNumberLow}>{lowStockCount}</Text>
-                <Text style={styles.statLabel}>Kaunti ang Stock</Text>
+                <Text style={styles.statLabel}>Low Stock</Text>
               </View>
 
               {/* Card 2: Out of Stock */}
               <View style={styles.statCard}>
                 <Text style={styles.statNumberOut}>{outOfStockCount}</Text>
-                <Text style={styles.statLabel}>Ubos na Stock</Text>
+                <Text style={styles.statLabel}>Out of Stock</Text>
               </View>
             </View>
 
             {/* 4. Store Groups Section */}
             <View style={styles.sectionHeaderContainer}>
-              <Text style={styles.sectionHeaderTitle}>MGA TINDAHAN ({storeGroups.length})</Text>
+              <Text style={styles.sectionHeaderTitle}>STORES ({storeGroups.length})</Text>
             </View>
 
             {storeGroups.length === 0 ? (
               <View style={styles.emptyContainer}>
                 <MaterialCommunityIcons name="clipboard-text-outline" size={48} color={COLORS.textMuted} style={{ marginBottom: 12 }} />
-                <Text style={styles.emptyTitle}>Walang laman ang listahan ngayon</Text>
+                <Text style={styles.emptyTitle}>Your shopping list is empty</Text>
                 <Text style={styles.emptySubtitle}>
-                  Awtomatikong maidaragdag dito ang mga panindang maubusan o kakaunti ang stock.
+                  Items marked as Low Stock or Out of Stock can be added here automatically.
                 </Text>
               </View>
             ) : (
@@ -230,24 +218,24 @@ export default function ShoppingListScreen({ navigation }: Props) {
                           {group.storeName}
                         </Text>
                         <Text style={styles.storeItemCount}>
-                          {group.totalCount} paninda • {group.purchasedCount > 0 ? `${group.purchasedCount} nabili na` : `${group.unpurchasedCount} bibilhin`}
+                          {group.totalCount} {group.totalCount === 1 ? 'item' : 'items'} • {group.purchasedCount > 0 ? `${group.purchasedCount} bought` : `${group.unpurchasedCount} to buy`}
                         </Text>
 
                         {/* Sub tags for Low / Out */}
                         <View style={styles.storeTagsRow}>
                           {group.outOfStockCount > 0 && (
                             <View style={styles.outTag}>
-                              <Text style={styles.outTagText}>{group.outOfStockCount} Ubos</Text>
+                              <Text style={styles.outTagText}>{group.outOfStockCount} Out</Text>
                             </View>
                           )}
                           {group.lowStockCount > 0 && (
                             <View style={styles.lowTag}>
-                              <Text style={styles.lowTagText}>{group.lowStockCount} Kaunti</Text>
+                              <Text style={styles.lowTagText}>{group.lowStockCount} Low</Text>
                             </View>
                           )}
                           {isStoreComplete && (
                             <View style={styles.completeTag}>
-                              <Text style={styles.completeTagText}>Kumpleto</Text>
+                              <Text style={styles.completeTagText}>Done</Text>
                             </View>
                           )}
                         </View>
@@ -292,7 +280,7 @@ export default function ShoppingListScreen({ navigation }: Props) {
               (allItems.length === 0 || loading) && styles.finishButtonTextDisabled,
             ]}
           >
-            Tapusin ang Pagbili
+            Finish Shopping
           </Text>
         </TouchableOpacity>
       </View>
@@ -306,9 +294,9 @@ export default function ShoppingListScreen({ navigation }: Props) {
       >
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>May hindi ka na-check.</Text>
+            <Text style={styles.modalTitle}>Unpurchased Items Remaining</Text>
             <Text style={styles.modalMessage}>
-              Sigurado ka bang nabili mo lahat ng paninda sa listahan?
+              {unpurchasedCount} {unpurchasedCount === 1 ? 'item is' : 'items are'} still unchecked across your stores. Are you sure you want to mark all remaining items as bought and finish this shopping session?
             </Text>
 
             <View style={styles.modalActions}>
@@ -317,7 +305,7 @@ export default function ShoppingListScreen({ navigation }: Props) {
                 onPress={() => setModalVisible(false)}
               >
                 <Text style={styles.modalBtnCancelText} numberOfLines={2}>
-                  Balikan ang Listahan
+                  Back to List
                 </Text>
               </TouchableOpacity>
 
@@ -326,7 +314,7 @@ export default function ShoppingListScreen({ navigation }: Props) {
                 onPress={handleConfirmAllPurchased}
               >
                 <Text style={styles.modalBtnFinishText} numberOfLines={2}>
-                  Oo, Nabili Ko Lahat
+                  Yes, Bought All
                 </Text>
               </TouchableOpacity>
             </View>

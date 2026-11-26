@@ -1,7 +1,15 @@
+import { runInTransaction } from '../database';
 import { productRepository } from '../repository/productRepository';
 import { categoryRepository } from '../repository/categoryRepository';
 import { storeRepository } from '../repository/storeRepository';
+import { shoppingListItemRepository } from '../repository/shoppingListItemRepository';
 import { Product } from '../types/db';
+
+export const PRODUCT_IN_SHOPPING_LIST_DELETE_ERROR =
+  'This product is currently in your Shopping List. Remove it from the list or complete the shopping item before deleting this product.';
+
+export const PRODUCT_IN_SHOPPING_LIST_STATUS_ERROR =
+  'This product is currently in your Shopping List. Complete or remove the shopping item to change its availability status.';
 
 export const productService = {
   async createProduct(
@@ -90,67 +98,100 @@ export const productService = {
       }
     }
 
-    const product = await productRepository.getProductById(id);
-    if (!product) {
-      throw new Error('Product could not be found.');
-    }
-
-    // Verify category exists
-    const category = await categoryRepository.getCategoryById(categoryId);
-    if (!category) {
-      throw new Error('Category could not be found.');
-    }
-
-    // Verify store exists if provided
-    if (storeId && storeId.trim()) {
-      const store = await storeRepository.getStoreById(storeId);
-      if (!store) {
-        throw new Error('Store could not be found.');
+    await runInTransaction(async () => {
+      const product = await productRepository.getProductById(id);
+      if (!product) {
+        throw new Error('Product could not be found.');
       }
-    }
 
-    // Check duplicate product name in target category
-    const existingProducts = await productRepository.getProductsByCategory(categoryId);
-    const isDuplicate = existingProducts.some(
-      (p) => p.id !== id && p.name.toLowerCase() === trimmedName.toLowerCase()
-    );
-    if (isDuplicate) {
-      throw new Error(`Product "${trimmedName}" already exists in this category.`);
-    }
+      // Prevent manual availability status changes while product is in an active Shopping List
+      if (stockStatus !== undefined && stockStatus !== product.stock_status) {
+        const activeDependencies =
+          await shoppingListItemRepository.getActiveShoppingListDependencyCount(id);
+        if (activeDependencies > 0) {
+          throw new Error(PRODUCT_IN_SHOPPING_LIST_STATUS_ERROR);
+        }
+      }
 
-    await productRepository.updateProduct(id, trimmedName, categoryId, stockStatus, storeId);
+      // Verify category exists
+      const category = await categoryRepository.getCategoryById(categoryId);
+      if (!category) {
+        throw new Error('Category could not be found.');
+      }
+
+      // Verify store exists if provided
+      if (storeId && storeId.trim()) {
+        const store = await storeRepository.getStoreById(storeId);
+        if (!store) {
+          throw new Error('Store could not be found.');
+        }
+      }
+
+      // Check duplicate product name in target category
+      const existingProducts = await productRepository.getProductsByCategory(categoryId);
+      const isDuplicate = existingProducts.some(
+        (p) => p.id !== id && p.name.toLowerCase() === trimmedName.toLowerCase()
+      );
+      if (isDuplicate) {
+        throw new Error(`Product "${trimmedName}" already exists in this category.`);
+      }
+
+      await productRepository.updateProduct(id, trimmedName, categoryId, stockStatus, storeId);
+    });
   },
 
-  async updateStockStatus(id: string, stockStatus: 'high' | 'low' | 'out', bypassLock: boolean = false): Promise<void> {
+  async updateStockStatus(
+    id: string,
+    stockStatus: 'high' | 'low' | 'out',
+    bypassLock: boolean = false
+  ): Promise<void> {
     const validStatuses = ['high', 'low', 'out'];
     if (!validStatuses.includes(stockStatus)) {
       throw new Error('Invalid stock status.');
     }
 
-    const product = await productRepository.getProductById(id);
-    if (!product) {
-      throw new Error('Product could not be found.');
-    }
-
-    // If attempting to revert to 'high', verify if restocking lock is active
-    if (stockStatus === 'high' && !bypassLock) {
-      const { shoppingListService } = await import('./shoppingListService');
-      const isLocked = await shoppingListService.isProductOnActiveShoppingList(id);
-      if (isLocked) {
-        throw new Error('Ang panindang ito ay kasalukuyang nasa Listahan ng Bibilhin. Tapusin muna ang pagbili sa listahan para maibalik sa Marami.');
+    await runInTransaction(async () => {
+      const product = await productRepository.getProductById(id);
+      if (!product) {
+        throw new Error('Product could not be found.');
       }
-    }
 
-    await productRepository.updateStockStatus(id, stockStatus);
+      // Prevent any manual availability status change while product is in an active Shopping List.
+      // Legitimate Shopping List completion operations pass bypassLock = true.
+      if (!bypassLock && stockStatus !== product.stock_status) {
+        const activeDependencies =
+          await shoppingListItemRepository.getActiveShoppingListDependencyCount(id);
+        if (activeDependencies > 0) {
+          throw new Error(PRODUCT_IN_SHOPPING_LIST_STATUS_ERROR);
+        }
+      }
+
+      await productRepository.updateStockStatus(id, stockStatus);
+    });
+  },
+
+  async isProductDeletionProtected(id: string): Promise<boolean> {
+    const activeDependencies =
+      await shoppingListItemRepository.getActiveShoppingListDependencyCount(id);
+    return activeDependencies > 0;
   },
 
   async deleteProduct(id: string): Promise<void> {
-    const product = await productRepository.getProductById(id);
-    if (!product) {
-      throw new Error('Product could not be found.');
-    }
+    await runInTransaction(async () => {
+      const product = await productRepository.getProductById(id);
+      if (!product) {
+        throw new Error('Product could not be found.');
+      }
 
-    await productRepository.deleteProduct(id);
+      // Enforce automatic deletion protection when product has any active shopping list reference
+      const activeDependencies =
+        await shoppingListItemRepository.getActiveShoppingListDependencyCount(id);
+      if (activeDependencies > 0) {
+        throw new Error(PRODUCT_IN_SHOPPING_LIST_DELETE_ERROR);
+      }
+
+      await productRepository.deleteProduct(id);
+    });
   },
 
   async getProductsByStockStatus(stockStatus: 'high' | 'low' | 'out'): Promise<Product[]> {

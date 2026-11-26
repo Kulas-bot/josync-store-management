@@ -13,6 +13,8 @@ export const COLORS = {
   secondary: '#15803D',        // Secondary color (green)
   danger: '#DC2626',           // Danger color (red)
   accent: '#F59E0B',           // Warning/accent color (orange-yellow)
+  avatarBg: '#FCEAE3',         // Soft peach borrower avatar background
+  avatarText: '#9E472A',       // Dark terracotta borrower avatar initials
 };
 
 export const SPACING = {

@@ -6,6 +6,7 @@ import { paymentRepository } from '../repository/paymentRepository';
 import { borrowedItemRepository } from '../repository/borrowedItemRepository';
 import { dailySalesRepository } from '../repository/dailySalesRepository';
 import { borrowerRepository } from '../repository/borrowerRepository';
+import { getTodayPHDateString, tryToPHDateString } from '../utils/date';
 
 export interface DashboardInventorySummary {
   highCount: number;
@@ -38,6 +39,15 @@ export interface DashboardSummary {
   paymentsTodayAmount: number;
   paymentsTodayCount: number;
   recentActivities: RecentActivityItem[];
+}
+
+export interface DashboardOverview {
+  todaySales: number;
+  totalOwed: number;
+  lowStockCount: number;
+  outOfStockCount: number;
+  pendingShoppingItems: number;
+  pendingShoppingStores: number;
 }
 
 export const dashboardService = {
@@ -94,14 +104,14 @@ export const dashboardService = {
   },
 
   async getTodayPayments(): Promise<{ amount: number; count: number }> {
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayStr = getTodayPHDateString();
     const allPayments = await paymentRepository.getAllPayments();
     
     let amount = 0;
     let count = 0;
 
     for (const p of allPayments) {
-      if (p.payment_date === todayStr) {
+      if (tryToPHDateString(p.payment_date) === todayStr) {
         amount += p.amount;
         count++;
       }
@@ -121,8 +131,8 @@ export const dashboardService = {
       activities.push({
         id: p.id,
         type: 'payment',
-        title: borrower ? borrower.name : 'Nangutang',
-        subtitle: p.notes || 'Nagbayad ng utang',
+        title: borrower ? borrower.name : 'Borrower',
+        subtitle: p.notes || 'Recorded payment',
         value: `₱${p.amount.toFixed(2)}`,
         date: p.payment_date,
         rawDate: p.created_at
@@ -137,8 +147,8 @@ export const dashboardService = {
       activities.push({
         id: b.id,
         type: 'borrowed',
-        title: borrower ? borrower.name : 'Nangutang',
-        subtitle: `Hiram: ${b.item_name}`,
+        title: borrower ? borrower.name : 'Borrower',
+        subtitle: `Borrowed: ${b.item_name}`,
         value: `₱${b.amount.toFixed(2)}`,
         date: b.borrowed_at,
         rawDate: b.created_at
@@ -152,8 +162,8 @@ export const dashboardService = {
       activities.push({
         id: s.id,
         type: 'sale',
-        title: 'Benta ng Araw',
-        subtitle: s.notes || 'Kabuuang benta',
+        title: 'Daily Sales',
+        subtitle: s.notes || 'Total sales',
         value: `₱${s.total_amount.toFixed(2)}`,
         date: s.sales_date,
         rawDate: s.created_at
@@ -168,9 +178,9 @@ export const dashboardService = {
       activities.push({
         id: list.id,
         type: 'shopping_list',
-        title: 'Listahan ng Bibilhin',
-        subtitle: list.status === 'active' ? 'Kasalukuyang namimili' : 'Tapos na ang pagbili',
-        value: `${summary.unpurchasedItems} natitira`,
+        title: 'Shopping List',
+        subtitle: list.status === 'active' ? 'Shopping in progress' : 'Shopping completed',
+        value: `${summary.unpurchasedItems} left`,
         date: list.shopping_date,
         rawDate: list.created_at
       });
@@ -180,6 +190,50 @@ export const dashboardService = {
     activities.sort((a, b) => b.rawDate.localeCompare(a.rawDate));
 
     return activities.slice(0, 10);
+  },
+
+  async getPendingShoppingSummary(): Promise<{
+    pendingItems: number;
+    pendingStores: number;
+  }> {
+    const activeList = await shoppingListService.getActiveShoppingList();
+    if (!activeList) {
+      return { pendingItems: 0, pendingStores: 0 };
+    }
+
+    const groups = await shoppingListService.getStoreGroupedShoppingItems(activeList.id);
+    let pendingItems = 0;
+    let pendingStores = 0;
+
+    for (const group of groups) {
+      if (group.unpurchasedCount > 0) {
+        pendingItems += group.unpurchasedCount;
+        pendingStores += 1;
+      }
+    }
+
+    return { pendingItems, pendingStores };
+  },
+
+  async getPendingShoppingListCount(): Promise<number> {
+    const summary = await this.getPendingShoppingSummary();
+    return summary.pendingItems;
+  },
+
+  async getDashboardOverview(): Promise<DashboardOverview> {
+    const todaySales = await this.getDashboardTodaySales();
+    const borrowerSummary = await this.getDashboardBorrowerSummary();
+    const inventorySummary = await this.getDashboardInventorySummary();
+    const shoppingSummary = await this.getPendingShoppingSummary();
+
+    return {
+      todaySales,
+      totalOwed: borrowerSummary.totalOwed,
+      lowStockCount: inventorySummary.lowCount,
+      outOfStockCount: inventorySummary.outCount,
+      pendingShoppingItems: shoppingSummary.pendingItems,
+      pendingShoppingStores: shoppingSummary.pendingStores,
+    };
   },
 
   async getDashboardSummary(): Promise<DashboardSummary> {

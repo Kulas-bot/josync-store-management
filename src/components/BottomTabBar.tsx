@@ -1,8 +1,10 @@
 import React from 'react';
 import { StyleSheet, Text, View, TouchableOpacity, Platform } from 'react-native';
-import { MaterialCommunityIcons, Ionicons, Feather } from '@expo/vector-icons';
 import { COLORS, ROUNDS } from '../theme';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import FeatureIcon from './FeatureIcon';
+import { AppFeatureKey } from '../constants/featureIcons';
+import { useKeyboardMetrics } from '../hooks/useKeyboardMetrics';
 
 export function useBottomBarHeight() {
   const insets = useSafeAreaInsets();
@@ -16,48 +18,50 @@ interface BottomTabBarProps {
 
 export default function BottomTabBar({ activeTab, navigation }: BottomTabBarProps) {
   const insets = useSafeAreaInsets();
+  const { isKeyboardVisible } = useKeyboardMetrics();
   const bottomPadding = insets.bottom;
   const barHeight = 68 + bottomPadding;
-  const tabs = [
+
+  // On Android with adjustResize, a position: 'absolute', bottom: 0 bar moves up on top
+  // of the soft keyboard and covers focused inputs. Hide it while the keyboard is open.
+  if (Platform.OS === 'android' && isKeyboardVisible) {
+    return null;
+  }
+  const tabs: Array<{
+    key: 'Home' | 'Inventory' | 'List' | 'Ledger' | 'Reports';
+    label: string;
+    route: string;
+    feature: AppFeatureKey;
+  }> = [
     {
       key: 'Home',
       label: 'Home',
       route: 'Dashboard',
-      iconActive: 'storefront',
-      iconInactive: 'storefront-outline',
-      library: 'MaterialCommunityIcons',
+      feature: 'home',
     },
     {
       key: 'Inventory',
-      label: 'Paninda',
+      label: 'Inventory',
       route: 'Inventory',
-      iconActive: 'archive',
-      iconInactive: 'archive-outline',
-      library: 'MaterialCommunityIcons',
+      feature: 'inventory',
     },
     {
       key: 'List',
-      label: 'Bibilhin',
+      label: 'Shopping List',
       route: 'ShoppingList',
-      iconActive: 'format-list-bulleted',
-      iconInactive: 'format-list-bulleted',
-      library: 'MaterialCommunityIcons',
+      feature: 'shoppingList',
     },
     {
       key: 'Ledger',
-      label: 'Talaan',
+      label: 'Ledger',
       route: 'Ledger',
-      iconActive: 'book-open',
-      iconInactive: 'book-open',
-      library: 'Feather',
+      feature: 'ledger',
     },
     {
       key: 'Reports',
-      label: 'Ulat',
+      label: 'Reports',
       route: 'Reports',
-      iconActive: 'bar-chart',
-      iconInactive: 'bar-chart-outline',
-      library: 'Ionicons',
+      feature: 'reports',
     },
   ];
 
@@ -65,14 +69,6 @@ export default function BottomTabBar({ activeTab, navigation }: BottomTabBarProp
     <View style={[styles.bottomTabBar, { height: barHeight, paddingBottom: bottomPadding }]}>
       {tabs.map((tab) => {
         const isActive = activeTab === tab.key;
-        const IconComponent =
-          tab.library === 'Feather'
-            ? Feather
-            : tab.library === 'Ionicons'
-            ? Ionicons
-            : MaterialCommunityIcons;
-
-        const iconName = isActive ? tab.iconActive : tab.iconInactive;
         const iconColor = isActive ? COLORS.primary : COLORS.textMuted;
 
         return (
@@ -88,12 +84,17 @@ export default function BottomTabBar({ activeTab, navigation }: BottomTabBarProp
           >
             {isActive ? (
               <View style={styles.activeTabOutline}>
-                <IconComponent name={iconName as any} size={22} color={iconColor} />
+                <FeatureIcon feature={tab.feature} size={22} color={iconColor} active />
               </View>
             ) : (
-              <IconComponent name={iconName as any} size={22} color={iconColor} />
+              <FeatureIcon feature={tab.feature} size={22} color={iconColor} />
             )}
-            <Text style={isActive ? styles.activeTabText : styles.inactiveTabText}>
+            <Text
+              style={isActive ? styles.activeTabText : styles.inactiveTabText}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.8}
+            >
               {tab.label}
             </Text>
           </TouchableOpacity>

@@ -21,6 +21,8 @@ import {
 } from '@expo/vector-icons';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import HeaderBar from '../../components/HeaderBar';
+import KeyboardAwareScrollView from '../../components/KeyboardAwareScrollView';
+import { useKeyboardMetrics } from '../../hooks/useKeyboardMetrics';
 import { COLORS, SPACING, ROUNDS } from '../../theme';
 import { RootStackParamList } from '../../navigation/AppNavigator';
 import BottomTabBar, { useBottomBarHeight } from '../../components/BottomTabBar';
@@ -34,13 +36,13 @@ type Props = NativeStackScreenProps<RootStackParamList, 'AllBorrowers'>;
 interface BorrowerUI extends LedgerSummaryItem {
   initials: string;
   uiStatus: 'NEW' | 'PAID' | 'PARTIAL' | 'UNPAID';
-  avatarBg: string;
 }
 
 // ─── Main Screen ──────────────────────────────────────────────────────────────
 
 export default function AllBorrowersScreen({ navigation }: Props) {
   const bottomBarHeight = useBottomBarHeight();
+  const { isKeyboardVisible } = useKeyboardMetrics();
   const [searchQuery, setSearchQuery] = useState('');
   const [activeFilter, setActiveFilter] = useState<'ALL' | 'NEW' | 'UNPAID' | 'PARTIAL' | 'PAID'>('ALL');
   const [currentSort, setCurrentSort] = useState<'NEWEST' | 'DEBT_DESC' | 'DEBT_ASC' | 'ALPHA_ASC' | 'ALPHA_DESC'>('NEWEST');
@@ -57,8 +59,7 @@ export default function AllBorrowersScreen({ navigation }: Props) {
         dashboardService.getDashboardBorrowerSummary(),
       ]);
 
-      const colors = ['#D0E1FD', '#FDE4D0', '#E9D0FD', '#D0FDE4'];
-      const uiBorrowers: BorrowerUI[] = ledger.map((b, index) => {
+      const uiBorrowers: BorrowerUI[] = ledger.map((b) => {
         const initials =
           b.name
             .trim()
@@ -74,7 +75,6 @@ export default function AllBorrowersScreen({ navigation }: Props) {
           ...b,
           initials,
           uiStatus,
-          avatarBg: colors[index % colors.length],
         };
       });
 
@@ -141,24 +141,24 @@ export default function AllBorrowersScreen({ navigation }: Props) {
       {/* 1. Header Bar */}
       <HeaderBar onBack={() => navigation.goBack()} />
 
-      <ScrollView
+      <KeyboardAwareScrollView
         style={styles.scrollView}
         contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
       >
         {/* Subheader */}
         <View style={[styles.subheader, { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }]}>
           <View style={styles.subheaderTextContainer}>
-            <Text style={styles.subheaderTitle}>Lahat ng Nangutang</Text>
-            <Text style={styles.subheaderSubtitle}>{(summary?.totalActive || 0)} na Account ng Customer</Text>
+            <Text style={styles.subheaderTitle}>All Borrowers</Text>
+            <Text style={styles.subheaderSubtitle}>
+              {(summary?.totalActive || 0)} {(summary?.totalActive || 0) === 1 ? 'Customer Account' : 'Customer Accounts'}
+            </Text>
           </View>
           <TouchableOpacity
             style={styles.archiveHeaderBtn}
             onPress={() => navigation.navigate('ArchivedBorrowers')}
           >
             <MaterialCommunityIcons name="archive-outline" size={20} color={COLORS.primary} />
-            <Text style={styles.archiveHeaderBtnText}>Nakatago</Text>
+            <Text style={styles.archiveHeaderBtnText}>Archived</Text>
           </TouchableOpacity>
         </View>
 
@@ -167,7 +167,7 @@ export default function AllBorrowersScreen({ navigation }: Props) {
           <Feather name="search" size={16} color={COLORS.textMuted} style={styles.searchIcon} />
           <TextInput
             style={styles.searchInput}
-            placeholder="Maghanap ng nangutang..."
+            placeholder="Search borrowers..."
             placeholderTextColor={COLORS.textMuted}
             value={searchQuery}
             onChangeText={setSearchQuery}
@@ -185,8 +185,8 @@ export default function AllBorrowersScreen({ navigation }: Props) {
                 <MaterialCommunityIcons name="account-multiple" size={16} color={COLORS.primary} />
               </View>
               <Text style={styles.summaryCardNumber}>{summary?.totalActive || 0}</Text>
-              <Text style={styles.summaryCardTitle}>Nangutang</Text>
-              <Text style={styles.summaryCardSub}>Lahat ng Customer</Text>
+              <Text style={styles.summaryCardTitle}>Borrowers</Text>
+              <Text style={styles.summaryCardSub}>All Customers</Text>
             </View>
 
             {/* Card 2 */}
@@ -195,8 +195,8 @@ export default function AllBorrowersScreen({ navigation }: Props) {
                 <MaterialCommunityIcons name="credit-card-outline" size={16} color="#D32F2F" />
               </View>
               <Text style={[styles.summaryCardNumber, { color: '#D32F2F' }]}>{summary?.withBalanceCount || 0}</Text>
-              <Text style={styles.summaryCardTitle}>May Utang</Text>
-              <Text style={[styles.summaryCardSub, { color: '#D32F2F' }]}>Kailangang Magbayad</Text>
+              <Text style={styles.summaryCardTitle}>Unpaid</Text>
+              <Text style={[styles.summaryCardSub, { color: '#D32F2F' }]}>With Balance</Text>
             </View>
 
             {/* Card 3 */}
@@ -205,8 +205,8 @@ export default function AllBorrowersScreen({ navigation }: Props) {
                 <MaterialCommunityIcons name="check-circle-outline" size={16} color="#2D8A4E" />
               </View>
               <Text style={[styles.summaryCardNumber, { color: '#2D8A4E' }]}>{summary?.paidCount || 0}</Text>
-              <Text style={styles.summaryCardTitle}>Bayad na</Text>
-              <Text style={styles.summaryCardSub}>Bayad na Lahat</Text>
+              <Text style={styles.summaryCardTitle}>Fully Paid</Text>
+              <Text style={styles.summaryCardSub}>Settled</Text>
             </View>
           </View>
         )}
@@ -222,48 +222,48 @@ export default function AllBorrowersScreen({ navigation }: Props) {
             style={activeFilter === 'ALL' ? styles.chipActive : styles.chipInactive}
             onPress={() => setActiveFilter('ALL')}
           >
-            <Text style={activeFilter === 'ALL' ? styles.chipTextActive : styles.chipTextInactive}>Lahat</Text>
+            <Text style={activeFilter === 'ALL' ? styles.chipTextActive : styles.chipTextInactive}>All</Text>
           </TouchableOpacity>
 
           <TouchableOpacity
             style={activeFilter === 'NEW' ? styles.chipActive : styles.chipInactive}
             onPress={() => setActiveFilter('NEW')}
           >
-            <Text style={activeFilter === 'NEW' ? styles.chipTextActive : styles.chipTextInactive}>Bagong Borrower</Text>
+            <Text style={activeFilter === 'NEW' ? styles.chipTextActive : styles.chipTextInactive}>New Borrower</Text>
           </TouchableOpacity>
 
           <TouchableOpacity
             style={activeFilter === 'UNPAID' ? styles.chipActive : styles.chipInactive}
             onPress={() => setActiveFilter('UNPAID')}
           >
-            <Text style={activeFilter === 'UNPAID' ? styles.chipTextActive : styles.chipTextInactive}>Hindi Pa Bayad</Text>
+            <Text style={activeFilter === 'UNPAID' ? styles.chipTextActive : styles.chipTextInactive}>Unpaid</Text>
           </TouchableOpacity>
 
           <TouchableOpacity
             style={activeFilter === 'PARTIAL' ? styles.chipActive : styles.chipInactive}
             onPress={() => setActiveFilter('PARTIAL')}
           >
-            <Text style={activeFilter === 'PARTIAL' ? styles.chipTextActive : styles.chipTextInactive}>Bahagyang Bayad</Text>
+            <Text style={activeFilter === 'PARTIAL' ? styles.chipTextActive : styles.chipTextInactive}>Partially Paid</Text>
           </TouchableOpacity>
 
           <TouchableOpacity
             style={activeFilter === 'PAID' ? styles.chipActive : styles.chipInactive}
             onPress={() => setActiveFilter('PAID')}
           >
-            <Text style={activeFilter === 'PAID' ? styles.chipTextActive : styles.chipTextInactive}>Bayad na</Text>
+            <Text style={activeFilter === 'PAID' ? styles.chipTextActive : styles.chipTextInactive}>Fully Paid</Text>
           </TouchableOpacity>
         </ScrollView>
 
         {/* 5. Borrower List Header */}
         <View style={styles.listHeaderRow}>
-          <Text style={styles.listHeaderTitle}>Listahan ng Nangutang</Text>
+          <Text style={styles.listHeaderTitle}>Borrower List</Text>
           <TouchableOpacity
             style={styles.sortButton}
             activeOpacity={0.8}
             onPress={() => setSortModalVisible(true)}
           >
             <Text style={styles.sortButtonText}>
-              Ayusin {currentSort === 'NEWEST' ? '▼' : '✓'}
+              Sort {currentSort === 'NEWEST' ? '▼' : '✓'}
             </Text>
           </TouchableOpacity>
         </View>
@@ -276,20 +276,20 @@ export default function AllBorrowersScreen({ navigation }: Props) {
             filteredBorrowers.map((borrower) => {
               let statusBg = '#FDF0DC';
               let statusText = '#C87619';
-              let statusLabel = 'Bahagyang Bayad';
+              let statusLabel = 'Partially Paid';
 
               if (borrower.uiStatus === 'NEW') {
                 statusBg = '#EAEFFD';
                 statusText = '#3F51B5';
-                statusLabel = 'Bagong Borrower';
+                statusLabel = 'New Borrower';
               } else if (borrower.uiStatus === 'PAID') {
                 statusBg = '#E2F7E6';
                 statusText = '#2D8A4E';
-                statusLabel = 'Bayad na';
+                statusLabel = 'Fully Paid';
               } else if (borrower.uiStatus === 'UNPAID') {
                 statusBg = '#FCE4E4';
                 statusText = '#D32F2F';
-                statusLabel = 'Hindi Pa Bayad';
+                statusLabel = 'Unpaid';
               }
 
               return (
@@ -301,7 +301,7 @@ export default function AllBorrowersScreen({ navigation }: Props) {
                 >
                   <View style={styles.borrowerLeft}>
                     {/* Initials Avatar */}
-                    <View style={[styles.avatarCircle, { backgroundColor: borrower.avatarBg }]}>
+                    <View style={styles.avatarCircle}>
                       <Text style={styles.avatarText}>{borrower.initials}</Text>
                     </View>
 
@@ -336,17 +336,19 @@ export default function AllBorrowersScreen({ navigation }: Props) {
 
         {/* Spacer for bottom navigation and FAB */}
         <View style={{ height: bottomBarHeight + 46 }} />
-      </ScrollView>
+      </KeyboardAwareScrollView>
 
       {/* 7. Floating Action Button */}
-      <TouchableOpacity
-        style={[styles.fab, { bottom: bottomBarHeight + 16 }]}
-        activeOpacity={0.85}
-        onPress={handleAddBorrower}
-      >
-        <MaterialCommunityIcons name="account-plus-outline" size={20} color="#FFFFFF" />
-        <Text style={styles.fabText}>Magdagdag ng Nangutang</Text>
-      </TouchableOpacity>
+      {!isKeyboardVisible && (
+        <TouchableOpacity
+          style={[styles.fab, { bottom: bottomBarHeight + 16 }]}
+          activeOpacity={0.85}
+          onPress={handleAddBorrower}
+        >
+          <MaterialCommunityIcons name="account-plus-outline" size={20} color="#FFFFFF" />
+          <Text style={styles.fabText}>Add Borrower</Text>
+        </TouchableOpacity>
+      )}
 
       <BottomTabBar activeTab="Ledger" navigation={navigation} />
 
@@ -359,7 +361,7 @@ export default function AllBorrowersScreen({ navigation }: Props) {
       >
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>Ayusin ayon sa</Text>
+            <Text style={styles.modalTitle}>Sort by</Text>
             
             <TouchableOpacity
               style={styles.sortOptionRow}
@@ -369,7 +371,7 @@ export default function AllBorrowersScreen({ navigation }: Props) {
               }}
             >
               <Text style={currentSort === 'NEWEST' ? styles.sortOptionTextActive : styles.sortOptionText}>
-                Pinakabago
+                Newest
               </Text>
               {currentSort === 'NEWEST' && <Feather name="check" size={16} color={COLORS.primary} />}
             </TouchableOpacity>
@@ -382,7 +384,7 @@ export default function AllBorrowersScreen({ navigation }: Props) {
               }}
             >
               <Text style={currentSort === 'DEBT_DESC' ? styles.sortOptionTextActive : styles.sortOptionText}>
-                Pinakamalaking Utang
+                Highest Balance
               </Text>
               {currentSort === 'DEBT_DESC' && <Feather name="check" size={16} color={COLORS.primary} />}
             </TouchableOpacity>
@@ -395,7 +397,7 @@ export default function AllBorrowersScreen({ navigation }: Props) {
               }}
             >
               <Text style={currentSort === 'DEBT_ASC' ? styles.sortOptionTextActive : styles.sortOptionText}>
-                Pinakamaliit na Utang
+                Lowest Balance
               </Text>
               {currentSort === 'DEBT_ASC' && <Feather name="check" size={16} color={COLORS.primary} />}
             </TouchableOpacity>
@@ -430,7 +432,7 @@ export default function AllBorrowersScreen({ navigation }: Props) {
               style={styles.modalCloseBtn}
               onPress={() => setSortModalVisible(false)}
             >
-              <Text style={styles.modalCloseBtnText}>Kanselahin</Text>
+              <Text style={styles.modalCloseBtnText}>Cancel</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -628,13 +630,14 @@ const styles = StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: 24,
+    backgroundColor: COLORS.avatarBg,
     alignItems: 'center',
     justifyContent: 'center',
   },
   avatarText: {
     fontSize: 14,
     fontWeight: 'bold',
-    color: COLORS.primary,
+    color: COLORS.avatarText,
   },
   borrowerInfo: {
     flex: 1,

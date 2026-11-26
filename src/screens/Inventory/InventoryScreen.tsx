@@ -3,7 +3,6 @@ import {
   StyleSheet,
   Text,
   View,
-  ScrollView,
   TouchableOpacity,
   TextInput,
   Platform,
@@ -24,18 +23,32 @@ import { COLORS, SPACING, ROUNDS } from '../../theme';
 import { RootStackParamList } from '../../navigation/AppNavigator';
 import BottomTabBar, { useBottomBarHeight } from '../../components/BottomTabBar';
 import HeaderBar from '../../components/HeaderBar';
-import { categoryService, productService } from '../../services';
+import FeatureIcon from '../../components/FeatureIcon';
+import CategoryIcon from '../../components/CategoryIcon';
+import KeyboardAwareScrollView from '../../components/KeyboardAwareScrollView';
+import { useKeyboardMetrics } from '../../hooks/useKeyboardMetrics';
+import ProductCard, { ManagedProductItem } from '../../components/ProductCard';
+import ProductManagementModals, {
+  AddToListPromptState,
+} from '../../components/ProductManagementModals';
+import {
+  categoryService,
+  productService,
+  PRODUCT_IN_SHOPPING_LIST_DELETE_ERROR,
+  shoppingListService,
+} from '../../services';
+import { CategoryIconId, resolveCategoryIcon } from '../../constants/categoryIcons';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Inventory'>;
+type StockFilterMode = 'all' | 'low' | 'out';
 
 interface Category {
   id: string;
   name: string;
   count: number;
-  iconName: string;
-  iconFamily: 'MaterialCommunityIcons' | 'FontAwesome5' | 'Ionicons';
+  iconId: CategoryIconId;
   iconBgColor: string;
   lowCount?: number;
   outCount?: number;
@@ -60,8 +73,8 @@ function CategoryRow({ item, isEditing, onPress, onEdit, onDelete }: CategoryRow
     >
       {/* Icon circle */}
       <View style={[styles.categoryIconCircle, { backgroundColor: item.iconBgColor }]}>
-        <MaterialCommunityIcons
-          name={item.iconName as any}
+        <CategoryIcon
+          iconId={item.iconId}
           size={22}
           color={COLORS.primary}
         />
@@ -70,7 +83,9 @@ function CategoryRow({ item, isEditing, onPress, onEdit, onDelete }: CategoryRow
       {/* Name + product count */}
       <View style={styles.categoryInfo}>
         <Text style={styles.categoryName}>{item.name}</Text>
-        <Text style={styles.categoryCount}>{item.count} paninda</Text>
+        <Text style={styles.categoryCount}>
+          {item.count} {item.count === 1 ? 'item' : 'items'}
+        </Text>
       </View>
 
       {/* Low stock badge + action icon */}
@@ -79,12 +94,12 @@ function CategoryRow({ item, isEditing, onPress, onEdit, onDelete }: CategoryRow
           <View style={{ flexDirection: 'row', gap: 4, alignItems: 'center' }}>
             {item.lowCount !== undefined && item.lowCount > 0 && (
               <View style={styles.lowBadge}>
-                <Text style={styles.lowBadgeText}>{item.lowCount} Kaunti</Text>
+                <Text style={styles.lowBadgeText}>{item.lowCount} Low</Text>
               </View>
             )}
             {item.outCount !== undefined && item.outCount > 0 && (
               <View style={[styles.lowBadge, { backgroundColor: '#FCE4E4' }]}>
-                <Text style={[styles.lowBadgeText, { color: '#D32F2F' }]}>{item.outCount} Ubos</Text>
+                <Text style={[styles.lowBadgeText, { color: '#D32F2F' }]}>{item.outCount} Out</Text>
               </View>
             )}
           </View>
@@ -108,58 +123,86 @@ function CategoryRow({ item, isEditing, onPress, onEdit, onDelete }: CategoryRow
 
 // ─── Main Screen ──────────────────────────────────────────────────────────────
 
-export default function InventoryScreen({ navigation }: Props) {
+export default function InventoryScreen({ route, navigation }: Props) {
   const bottomBarHeight = useBottomBarHeight();
+  const { isKeyboardVisible } = useKeyboardMetrics();
   const [categories, setCategories] = React.useState<Category[]>([]);
+  const [allProducts, setAllProducts] = React.useState<ManagedProductItem[]>([]);
   const [totalItems, setTotalItems] = React.useState<number>(0);
   const [lowStockCount, setLowStockCount] = React.useState<number>(0);
+  const [outOfStockCount, setOutOfStockCount] = React.useState<number>(0);
   const [loading, setLoading] = React.useState<boolean>(true);
   const [searchQuery, setSearchQuery] = React.useState<string>('');
   const [isEditing, setIsEditing] = React.useState<boolean>(false);
+  const [activeStockFilter, setActiveStockFilter] = React.useState<StockFilterMode | null>(
+    route.params?.stockFilter ?? null
+  );
+
+  // Direct product management modal states for filtered view
+  const [selectedProduct, setSelectedProduct] = React.useState<ManagedProductItem | null>(null);
+  const [statusModalVisible, setStatusModalVisible] = React.useState(false);
+  const [actionModalVisible, setActionModalVisible] = React.useState(false);
+  const [addToListPrompt, setAddToListPrompt] = React.useState<AddToListPromptState>({
+    visible: false,
+    productId: '',
+    productName: '',
+  });
+
+  React.useEffect(() => {
+    setActiveStockFilter(route.params?.stockFilter ?? null);
+    setSearchQuery('');
+  }, [route.params?.stockFilter]);
 
   const loadInventoryData = async () => {
     try {
-      const cats = await categoryService.getAllCategories();
-      const prods = await productService.getAllProducts();
+      const [cats, prods, protectedIds] = await Promise.all([
+        categoryService.getAllCategories(),
+        productService.getAllProducts(),
+        shoppingListService.getActiveShoppingListProductIds(),
+      ]);
 
       const total = prods.length;
       const lowTotal = prods.filter(p => p.stock_status === 'low').length;
+      const outTotal = prods.filter(p => p.stock_status === 'out').length;
 
       setTotalItems(total);
       setLowStockCount(lowTotal);
+      setOutOfStockCount(outTotal);
+
+      const categoryMetaMap = new Map(
+        cats.map((cat) => [
+          cat.id,
+          {
+            name: cat.name,
+            iconId: resolveCategoryIcon(cat.icon, cat.name).id,
+          },
+        ])
+      );
+      setAllProducts(
+        prods.map((p) => {
+          const meta = categoryMetaMap.get(p.category_id);
+          return {
+            ...p,
+            categoryName: meta?.name || 'Category',
+            categoryIconId: meta?.iconId || 'drinks',
+            isInActiveShoppingList: protectedIds.has(p.id),
+          };
+        })
+      );
 
       const mappedCategories = cats.map(cat => {
         const catProds = prods.filter(p => p.category_id === cat.id);
         const lowProdsCount = catProds.filter(p => p.stock_status === 'low').length;
         const outProdsCount = catProds.filter(p => p.stock_status === 'out').length;
 
-        let iconName = 'format-list-bulleted';
-        let iconBgColor = '#F2EBE8';
-
-        const normalized = cat.name.toLowerCase();
-        if (normalized.includes('school') || normalized.includes('papel') || normalized.includes('sulat')) {
-          iconName = 'pencil';
-          iconBgColor = '#E8F0FE';
-        } else if (normalized.includes('chip') || normalized.includes('chichirya') || normalized.includes('snack')) {
-          iconName = 'food';
-          iconBgColor = '#F5D44C';
-        } else if (normalized.includes('biskwit') || normalized.includes('biscuits') || normalized.includes('tinapay')) {
-          iconName = 'cookie';
-          iconBgColor = '#FDE8E8';
-        } else if (normalized.includes('laruan') || normalized.includes('toy')) {
-          iconName = 'robot-happy-outline';
-          iconBgColor = '#E6F4EA';
-        } else if (normalized.includes('cupcake') || normalized.includes('cake')) {
-          iconName = 'cake-variant-outline';
-          iconBgColor = '#FCE8E6';
-        }
+        const resolvedIcon = resolveCategoryIcon(cat.icon, cat.name);
+        const iconBgColor = COLORS.activeTabBg;
 
         return {
           id: cat.id,
           name: cat.name,
           count: catProds.length,
-          iconName,
-          iconFamily: 'MaterialCommunityIcons' as const,
+          iconId: resolvedIcon.id,
           iconBgColor,
           lowCount: lowProdsCount > 0 ? lowProdsCount : undefined,
           outCount: outProdsCount > 0 ? outProdsCount : undefined
@@ -208,16 +251,16 @@ export default function InventoryScreen({ navigation }: Props) {
 
   const handleDeleteCategory = (item: Category) => {
     if (item.count > 0) {
-      Alert.alert('Hindi Maaari', 'Hindi pwedeng burahin ang kategorya dahil may laman pa itong paninda.');
+      Alert.alert('Cannot Delete', 'This category cannot be deleted while it still has items.');
       return;
     }
     Alert.alert(
-      'Kumpirmahin',
-      `Sigurado ka bang gusto mong burahin ang kategoryang "${item.name}"?`,
+      'Confirm Delete',
+      `Are you sure you want to delete the category "${item.name}"?`,
       [
-        { text: 'Kanselahin', style: 'cancel' },
+        { text: 'Cancel', style: 'cancel' },
         { 
-          text: 'Burahin', 
+          text: 'Delete', 
           style: 'destructive',
           onPress: async () => {
             try {
@@ -225,7 +268,7 @@ export default function InventoryScreen({ navigation }: Props) {
               await categoryService.deleteCategory(item.id);
               await loadInventoryData();
             } catch (err: any) {
-              Alert.alert('Error', err.message || 'May nangyaring mali.');
+              Alert.alert('Error', err.message || 'Something went wrong.');
               setLoading(false);
             }
           }
@@ -238,17 +281,119 @@ export default function InventoryScreen({ navigation }: Props) {
     c.name.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
+  const filteredStockProducts = React.useMemo(() => {
+    if (!activeStockFilter) return [];
+    const q = searchQuery.trim().toLowerCase();
+    return allProducts.filter((p) => {
+      if (activeStockFilter === 'low' && p.stock_status !== 'low') return false;
+      if (activeStockFilter === 'out' && p.stock_status !== 'out') return false;
+      if (!q) return true;
+      return (
+        p.name.toLowerCase().includes(q) ||
+        p.categoryName.toLowerCase().includes(q)
+      );
+    });
+  }, [allProducts, activeStockFilter, searchQuery]);
+
+  const handleManagedProductPress = (product: ManagedProductItem) => {
+    setSelectedProduct(product);
+    setStatusModalVisible(true);
+  };
+
+  const handleManagedProductAction = (product: ManagedProductItem) => {
+    setSelectedProduct(product);
+    setActionModalVisible(true);
+  };
+
+  const handleManagedStatusChange = async (newStatus: 'high' | 'low' | 'out') => {
+    if (!selectedProduct) return;
+    if (selectedProduct.isInActiveShoppingList) {
+      return;
+    }
+
+    setStatusModalVisible(false);
+    const productName = selectedProduct.name;
+    const productId = selectedProduct.id;
+
+    try {
+      if (selectedProduct.stock_status !== newStatus) {
+        await productService.updateStockStatus(productId, newStatus);
+        await loadInventoryData();
+
+        if (newStatus === 'low' || newStatus === 'out') {
+          setAddToListPrompt({ visible: true, productId, productName });
+          return;
+        }
+      } else {
+        await loadInventoryData();
+      }
+    } catch (err: any) {
+      Alert.alert('Cannot Update Status', err.message || 'Could not update stock status.');
+      await loadInventoryData();
+    }
+  };
+
+  const handleManagedEditProduct = (product: ManagedProductItem) => {
+    navigation.navigate('AddProduct', {
+      categoryId: product.category_id,
+      categoryName: product.categoryName,
+      editProductId: product.id,
+    });
+  };
+
+  const handleManagedDeleteProduct = (product: ManagedProductItem) => {
+    if (product.isInActiveShoppingList) {
+      Alert.alert('Cannot Delete Product', PRODUCT_IN_SHOPPING_LIST_DELETE_ERROR);
+      return;
+    }
+
+    Alert.alert(
+      'Confirm Delete',
+      `Are you sure you want to delete "${product.name}"?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              setLoading(true);
+              await productService.deleteProduct(product.id);
+              await loadInventoryData();
+            } catch (err: any) {
+              Alert.alert('Cannot Delete Product', err.message || 'Could not delete product.');
+              await loadInventoryData();
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  const handleManagedAddToListConfirm = async () => {
+    const { productId } = addToListPrompt;
+    setAddToListPrompt({ visible: false, productId: '', productName: '' });
+    try {
+      await shoppingListService.addProductToShoppingList(productId);
+      await loadInventoryData();
+    } catch (err: any) {
+      Alert.alert('Error', err.message || 'Could not add item to the shopping list.');
+    }
+  };
+
+  const handleManagedAddToListDismiss = () => {
+    setAddToListPrompt({ visible: false, productId: '', productName: '' });
+  };
+
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
       <StatusBar style="dark" backgroundColor={COLORS.background} />
 
       <HeaderBar onBack={() => navigation.goBack()} />
 
-      <ScrollView
+      <KeyboardAwareScrollView
         style={styles.scrollView}
         contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
       >
 
         {/* ── Search Bar ── */}
@@ -256,7 +401,11 @@ export default function InventoryScreen({ navigation }: Props) {
           <Feather name="search" size={16} color={COLORS.textMuted} style={styles.searchIcon} />
           <TextInput
             style={styles.searchInput}
-            placeholder="Maghanap ng kategorya..."
+            placeholder={
+              activeStockFilter
+                ? 'Search products or categories...'
+                : 'Search categories...'
+            }
             placeholderTextColor={COLORS.textMuted}
             onChangeText={handleSearchChange}
             value={searchQuery}
@@ -266,6 +415,178 @@ export default function InventoryScreen({ navigation }: Props) {
 
         {loading ? (
           <ActivityIndicator size="large" color={COLORS.primary} style={{ marginTop: 40 }} />
+        ) : activeStockFilter ? (
+          <>
+            {/* ── Section Header with 1-tap switch back to Categories ── */}
+            <View style={styles.sectionHeader}>
+              <Text style={styles.sectionTitle}>
+                {activeStockFilter === 'low'
+                  ? 'Low Stock Products'
+                  : activeStockFilter === 'out'
+                  ? 'Out of Stock Products'
+                  : 'All Products'}
+              </Text>
+              <TouchableOpacity
+                style={styles.categoriesBackLink}
+                activeOpacity={0.75}
+                onPress={() => {
+                  setActiveStockFilter(null);
+                  setSearchQuery('');
+                }}
+              >
+                <Feather name="grid" size={13} color={COLORS.primary} />
+                <Text style={styles.categoriesBackLinkText}>Categories</Text>
+              </TouchableOpacity>
+            </View>
+
+            {/* ── Non-clipping Availability Filter Pills (All / Low Stock / Out of Stock) ── */}
+            <View style={styles.stockFilterWrap}>
+              <TouchableOpacity
+                style={[
+                  styles.stockFilterChip,
+                  activeStockFilter === 'all' && styles.stockFilterChipAllActive,
+                ]}
+                activeOpacity={0.8}
+                onPress={() => setActiveStockFilter('all')}
+              >
+                <Text
+                  style={[
+                    styles.stockFilterChipText,
+                    activeStockFilter === 'all' && styles.stockFilterChipTextActive,
+                  ]}
+                  numberOfLines={1}
+                >
+                  All ({totalItems})
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.stockFilterChip,
+                  activeStockFilter === 'low' && styles.stockFilterChipLowActive,
+                ]}
+                activeOpacity={0.8}
+                onPress={() => setActiveStockFilter('low')}
+              >
+                <MaterialCommunityIcons
+                  name="alert-circle-outline"
+                  size={15}
+                  color={activeStockFilter === 'low' ? '#FFFFFF' : '#B45309'}
+                />
+                <Text
+                  style={[
+                    styles.stockFilterChipText,
+                    activeStockFilter === 'low'
+                      ? styles.stockFilterChipTextActive
+                      : { color: '#B45309' },
+                  ]}
+                  numberOfLines={1}
+                >
+                  Low Stock ({lowStockCount})
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.stockFilterChip,
+                  activeStockFilter === 'out' && styles.stockFilterChipOutActive,
+                ]}
+                activeOpacity={0.8}
+                onPress={() => setActiveStockFilter('out')}
+              >
+                <MaterialCommunityIcons
+                  name="close-circle-outline"
+                  size={15}
+                  color={activeStockFilter === 'out' ? '#FFFFFF' : '#C62828'}
+                />
+                <Text
+                  style={[
+                    styles.stockFilterChipText,
+                    activeStockFilter === 'out'
+                      ? styles.stockFilterChipTextActive
+                      : { color: '#C62828' },
+                  ]}
+                  numberOfLines={1}
+                >
+                  Out of Stock ({outOfStockCount})
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            {filteredStockProducts.length === 0 ? (
+              <View style={styles.emptyFilteredCard}>
+                {searchQuery.trim() ? (
+                  <>
+                    <View style={styles.emptyIconCircleNeutral}>
+                      <MaterialCommunityIcons
+                        name="magnify"
+                        size={26}
+                        color={COLORS.textMuted}
+                      />
+                    </View>
+                    <Text style={styles.emptyFilteredTitle}>No matching products</Text>
+                    <Text style={styles.emptyFilteredMessage}>
+                      Try a different product or category name.
+                    </Text>
+                  </>
+                ) : activeStockFilter === 'low' ? (
+                  <>
+                    <View style={styles.emptyIconCircleSuccess}>
+                      <MaterialCommunityIcons
+                        name="check-circle-outline"
+                        size={28}
+                        color={COLORS.success}
+                      />
+                    </View>
+                    <Text style={styles.emptyFilteredTitle}>No low stock products</Text>
+                    <Text style={styles.emptyFilteredMessage}>
+                      None of your items are running low right now.
+                    </Text>
+                  </>
+                ) : activeStockFilter === 'out' ? (
+                  <>
+                    <View style={styles.emptyIconCircleSuccess}>
+                      <MaterialCommunityIcons
+                        name="check-circle-outline"
+                        size={28}
+                        color={COLORS.success}
+                      />
+                    </View>
+                    <Text style={styles.emptyFilteredTitle}>No out of stock products</Text>
+                    <Text style={styles.emptyFilteredMessage}>
+                      None of your products are currently out of stock.
+                    </Text>
+                  </>
+                ) : (
+                  <>
+                    <View style={styles.emptyIconCircleNeutral}>
+                      <MaterialCommunityIcons
+                        name="package-variant-closed"
+                        size={26}
+                        color={COLORS.textMuted}
+                      />
+                    </View>
+                    <Text style={styles.emptyFilteredTitle}>No products yet</Text>
+                    <Text style={styles.emptyFilteredMessage}>
+                      Open a category to add products to your inventory.
+                    </Text>
+                  </>
+                )}
+              </View>
+            ) : (
+              <View style={styles.categoryList}>
+                {filteredStockProducts.map((prod) => (
+                  <ProductCard
+                    key={prod.id}
+                    product={prod}
+                    showCategoryName
+                    onPress={handleManagedProductPress}
+                    onActionPress={handleManagedProductAction}
+                  />
+                ))}
+              </View>
+            )}
+          </>
         ) : (
           <>
             {/* ── Stat Cards ── */}
@@ -273,12 +594,12 @@ export default function InventoryScreen({ navigation }: Props) {
               {/* Total Items */}
               <View style={styles.statCard}>
                 <View style={styles.statIconRow}>
-                  <MaterialCommunityIcons
-                    name="archive-outline"
+                  <FeatureIcon
+                    feature="inventory"
                     size={16}
                     color={COLORS.textMuted}
                   />
-                  <Text style={styles.statLabel}>Kabuuang Paninda</Text>
+                  <Text style={styles.statLabel}>Total Items</Text>
                 </View>
                 <Text style={styles.statValue}>{totalItems}</Text>
               </View>
@@ -287,7 +608,7 @@ export default function InventoryScreen({ navigation }: Props) {
               <View style={[styles.statCard, styles.statCardLow]}>
                 <View style={styles.statIconRow}>
                   <MaterialCommunityIcons name="alert-outline" size={14} color={COLORS.primary} />
-                  <Text style={[styles.statLabel, styles.statLabelLow]}>Kaunti ang Stock</Text>
+                  <Text style={[styles.statLabel, styles.statLabelLow]}>Low Stock</Text>
                 </View>
                 <Text style={[styles.statValue, styles.statValueLow]}>{lowStockCount}</Text>
               </View>
@@ -295,10 +616,10 @@ export default function InventoryScreen({ navigation }: Props) {
 
             {/* ── Categories ── */}
             <View style={styles.sectionHeader}>
-              <Text style={styles.sectionTitle}>Mga Kategorya</Text>
+              <Text style={styles.sectionTitle}>Categories</Text>
               <TouchableOpacity onPress={handleEditCategories}>
                 <Text style={[styles.editButton, isEditing && { color: COLORS.primary }]}>
-                  {isEditing ? 'Tapos na' : 'Ayusin'}
+                  {isEditing ? 'Done' : 'Edit'}
                 </Text>
               </TouchableOpacity>
             </View>
@@ -307,7 +628,7 @@ export default function InventoryScreen({ navigation }: Props) {
             <View style={styles.categoryList}>
               {filteredCategories.length === 0 ? (
                 <Text style={{ textAlign: 'center', color: COLORS.textMuted, marginVertical: 20 }}>
-                  Walang nahanap na kategorya.
+                  No categories found.
                 </Text>
               ) : (
                 filteredCategories.map((item) => (
@@ -339,9 +660,9 @@ export default function InventoryScreen({ navigation }: Props) {
                 </View>
               </View>
 
-              <Text style={styles.promoTitle}>Kailangan ng bagong seksyon sa tindahan mo?</Text>
+              <Text style={styles.promoTitle}>Need a new section for your store?</Text>
               <Text style={styles.promoSubtitle}>
-                Makakatulong ang mga kategorya para makita{'\n'}kung anong paninda ang mabilis mabenta!
+                Categories help you keep track of{'\n'}which items sell fast!
               </Text>
             </View>
           </>
@@ -349,19 +670,35 @@ export default function InventoryScreen({ navigation }: Props) {
 
         {/* Bottom padding so FAB doesn't overlap last content */}
         <View style={{ height: bottomBarHeight + 36 }} />
-      </ScrollView>
+      </KeyboardAwareScrollView>
 
-      {/* ── Floating Action Button ── */}
-      <TouchableOpacity
-        style={[styles.fab, { bottom: bottomBarHeight + 16 }]}
-        activeOpacity={0.85}
-        onPress={handleAddCategory}
-      >
-        <Ionicons name="add" size={20} color="#FFFFFF" />
-        <Text style={styles.fabText}>Magdagdag</Text>
-      </TouchableOpacity>
+      {/* ── Floating Action Button (Categories view) ── */}
+      {!activeStockFilter && !isKeyboardVisible && (
+        <TouchableOpacity
+          style={[styles.fab, { bottom: bottomBarHeight + 16 }]}
+          activeOpacity={0.85}
+          onPress={handleAddCategory}
+        >
+          <Ionicons name="add" size={20} color="#FFFFFF" />
+          <Text style={styles.fabText}>Add Category</Text>
+        </TouchableOpacity>
+      )}
 
       <BottomTabBar activeTab="Inventory" navigation={navigation} />
+
+      <ProductManagementModals
+        selectedProduct={selectedProduct}
+        statusModalVisible={statusModalVisible}
+        actionModalVisible={actionModalVisible}
+        addToListPrompt={addToListPrompt}
+        onCloseStatusModal={() => setStatusModalVisible(false)}
+        onCloseActionModal={() => setActionModalVisible(false)}
+        onSelectStatus={handleManagedStatusChange}
+        onEditProduct={handleManagedEditProduct}
+        onDeleteProduct={handleManagedDeleteProduct}
+        onConfirmAddToList={handleManagedAddToListConfirm}
+        onDismissAddToList={handleManagedAddToListDismiss}
+      />
     </SafeAreaView>
   );
 }
@@ -615,6 +952,100 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: 'bold',
     marginLeft: SPACING.xs,
+  },
+  categoriesBackLink: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: ROUNDS.full,
+    backgroundColor: '#FAF5EE',
+    borderWidth: 1,
+    borderColor: '#E5D5C8',
+  },
+  categoriesBackLinkText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.primary,
+  },
+  stockFilterWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: SPACING.sm,
+    marginBottom: SPACING.md,
+  },
+  stockFilterChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: ROUNDS.full,
+    paddingHorizontal: 13,
+    paddingVertical: 9,
+    minHeight: 40,
+  },
+  stockFilterChipAllActive: {
+    backgroundColor: COLORS.primary,
+    borderColor: COLORS.primary,
+  },
+  stockFilterChipLowActive: {
+    backgroundColor: '#B45309',
+    borderColor: '#B45309',
+  },
+  stockFilterChipOutActive: {
+    backgroundColor: '#C62828',
+    borderColor: '#C62828',
+  },
+  stockFilterChipText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: COLORS.text,
+  },
+  stockFilterChipTextActive: {
+    color: '#FFFFFF',
+  },
+  emptyFilteredCard: {
+    backgroundColor: COLORS.surface,
+    borderRadius: ROUNDS.md,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    paddingVertical: SPACING.lg,
+    paddingHorizontal: SPACING.md,
+    alignItems: 'center',
+  },
+  emptyIconCircleSuccess: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: '#E2F7E6',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: SPACING.sm,
+  },
+  emptyIconCircleNeutral: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: '#F3EFEA',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: SPACING.sm,
+  },
+  emptyFilteredTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: COLORS.text,
+    textAlign: 'center',
+    marginBottom: 4,
+  },
+  emptyFilteredMessage: {
+    fontSize: 13,
+    color: COLORS.textMuted,
+    textAlign: 'center',
+    lineHeight: 19,
   },
 
 });

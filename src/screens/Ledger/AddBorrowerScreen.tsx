@@ -1,14 +1,14 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   StyleSheet,
   Text,
   View,
-  ScrollView,
   TouchableOpacity,
   TextInput,
   Platform,
   Alert,
   Modal,
+  ActivityIndicator,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -20,10 +20,17 @@ import {
 } from '@expo/vector-icons';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import HeaderBar from '../../components/HeaderBar';
+import KeyboardAwareScrollView, {
+  KeyboardAwareScrollViewRef,
+} from '../../components/KeyboardAwareScrollView';
 import { COLORS, SPACING, ROUNDS } from '../../theme';
 import { RootStackParamList } from '../../navigation/AppNavigator';
 import BottomTabBar from '../../components/BottomTabBar';
-import { borrowerService } from '../../services/borrowerService';
+import {
+  borrowerService,
+  BorrowerSummary,
+  getBorrowerStatusLabel,
+} from '../../services/borrowerService';
 import { Borrower } from '../../types/db';
 
 // ─── Types & Configuration ───────────────────────────────────────────────────
@@ -32,19 +39,71 @@ type Props = NativeStackScreenProps<RootStackParamList, 'AddBorrower'>;
 
 // ─── Main Screen ──────────────────────────────────────────────────────────────
 
-export default function AddBorrowerScreen({ navigation }: Props) {
+export default function AddBorrowerScreen({ route, navigation }: Props) {
+  const editBorrowerId = route.params?.editBorrowerId;
+  const isEditMode = Boolean(editBorrowerId);
+
   const [customerName, setCustomerName] = useState('');
   const [contactNumber, setContactNumber] = useState('');
   const [address, setAddress] = useState('');
   const [notes, setNotes] = useState('');
+  const [loadingBorrower, setLoadingBorrower] = useState(isEditMode);
+  const [existingSummary, setExistingSummary] = useState<BorrowerSummary | null>(null);
   const [createdBorrower, setCreatedBorrower] = useState<Borrower | null>(null);
   const [showChoiceModal, setShowChoiceModal] = useState(false);
 
   const [showConfirmModal, setShowConfirmModal] = useState(false);
 
+  const scrollRef = useRef<KeyboardAwareScrollViewRef | null>(null);
+  const phoneInputRef = useRef<TextInput | null>(null);
+  const addressInputRef = useRef<TextInput | null>(null);
+  const notesInputRef = useRef<TextInput | null>(null);
+
+  const focusNextField = (nextRef: React.RefObject<TextInput | null>) => {
+    nextRef.current?.focus();
+    scrollRef.current?.scrollToFocusedInput();
+  };
+
+  useEffect(() => {
+    if (!editBorrowerId) {
+      return;
+    }
+
+    let isMounted = true;
+
+    const loadBorrower = async () => {
+      try {
+        setLoadingBorrower(true);
+        const summary = await borrowerService.getBorrowerSummary(editBorrowerId);
+        if (isMounted) {
+          setExistingSummary(summary);
+          setCustomerName(summary.borrower.name);
+          setContactNumber(summary.borrower.contact_number || '');
+          setAddress(summary.borrower.address || '');
+          setNotes(summary.borrower.notes || '');
+        }
+      } catch (error: any) {
+        if (isMounted) {
+          Alert.alert('Error', error.message || 'Could not load borrower details.');
+          navigation.goBack();
+        }
+      } finally {
+        if (isMounted) {
+          setLoadingBorrower(false);
+        }
+      }
+    };
+
+    loadBorrower();
+
+    return () => {
+      isMounted = false;
+    };
+  }, [editBorrowerId, navigation]);
+
   const handleSave = async () => {
     if (!customerName.trim()) {
-      Alert.alert('Error', 'Required ang Customer Name.');
+      Alert.alert('Error', 'Customer Name is required.');
       return;
     }
     setShowConfirmModal(true);
@@ -53,16 +112,27 @@ export default function AddBorrowerScreen({ navigation }: Props) {
   const handleConfirmSave = async () => {
     setShowConfirmModal(false);
     try {
+      if (editBorrowerId) {
+        await borrowerService.updateBorrower(editBorrowerId, {
+          name: customerName.trim(),
+          contact_number: contactNumber.trim() || null,
+          address: address.trim() || null,
+          notes: notes.trim() || null,
+        });
+        navigation.goBack();
+        return;
+      }
+
       const borrower = await borrowerService.createBorrower(
         customerName.trim(),
-        contactNumber || undefined,
-        address || undefined,
-        notes || undefined
+        contactNumber.trim() || undefined,
+        address.trim() || undefined,
+        notes.trim() || undefined
       );
       setCreatedBorrower(borrower);
       setShowChoiceModal(true);
     } catch (error: any) {
-      Alert.alert('Error', error.message || 'Hindi ma-save ang borrower.');
+      Alert.alert('Error', error.message || 'Could not save borrower.');
     }
   };
 
@@ -77,19 +147,29 @@ export default function AddBorrowerScreen({ navigation }: Props) {
       {/* 1. Header Bar */}
       <HeaderBar onBack={() => navigation.goBack()} />
 
-      <ScrollView
+      <KeyboardAwareScrollView
+        ref={scrollRef}
         style={styles.scrollView}
         contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
       >
         {/* Subheader */}
         <View style={styles.subheader}>
           <View style={styles.subheaderTextContainer}>
-            <Text style={styles.subheaderTitle}>Magdagdag ng Nangutang</Text>
-            <Text style={styles.subheaderSubtitle}>Gumawa ng bagong account ng customer.</Text>
+            <Text style={styles.subheaderTitle}>
+              {isEditMode ? 'Edit Borrower' : 'Add Borrower'}
+            </Text>
+            <Text style={styles.subheaderSubtitle}>
+              {isEditMode
+                ? 'Update customer information.'
+                : 'Create a new customer account.'}
+            </Text>
           </View>
         </View>
+
+        {loadingBorrower ? (
+          <ActivityIndicator size="large" color={COLORS.primary} style={{ marginVertical: 40 }} />
+        ) : (
+          <>
 
         {/* 2. Form Card */}
         <View style={styles.formCard}>
@@ -100,53 +180,65 @@ export default function AddBorrowerScreen({ navigation }: Props) {
             </Text>
             <TextInput
               style={styles.textInput}
-              placeholder="Ilagay ang buong pangalan ng customer"
+              placeholder="Enter customer's full name"
               placeholderTextColor={COLORS.textMuted}
               value={customerName}
               onChangeText={setCustomerName}
+              returnKeyType="next"
+              blurOnSubmit={false}
+              onSubmitEditing={() => focusNextField(phoneInputRef)}
             />
           </View>
 
           {/* Contact Number */}
           <View style={styles.inputGroup}>
-            <Text style={styles.fieldLabel}>Numero ng Telepono (Opsyonal)</Text>
+            <Text style={styles.fieldLabel}>Phone Number (Optional)</Text>
             <View style={styles.inputRowContainer}>
               <Feather name="phone" size={16} color={COLORS.textMuted} style={styles.inputIcon} />
               <TextInput
+                ref={phoneInputRef}
                 style={styles.iconTextInput}
                 placeholder="09XXXXXXXXX"
                 placeholderTextColor={COLORS.textMuted}
                 keyboardType="phone-pad"
                 value={contactNumber}
                 onChangeText={setContactNumber}
+                returnKeyType="next"
+                blurOnSubmit={false}
+                onSubmitEditing={() => focusNextField(addressInputRef)}
               />
             </View>
           </View>
 
           {/* Address */}
           <View style={styles.inputGroup}>
-            <Text style={styles.fieldLabel}>Tirahan (Opsyonal)</Text>
+            <Text style={styles.fieldLabel}>Address (Optional)</Text>
             <View style={styles.inputRowContainer}>
               <Feather name="map-pin" size={16} color={COLORS.textMuted} style={styles.inputIcon} />
               <TextInput
+                ref={addressInputRef}
                 style={styles.iconTextInput}
-                placeholder="Barangay / Kalye / Landmark"
+                placeholder="Street / Barangay / Landmark"
                 placeholderTextColor={COLORS.textMuted}
                 value={address}
                 onChangeText={setAddress}
+                returnKeyType="next"
+                blurOnSubmit={false}
+                onSubmitEditing={() => focusNextField(notesInputRef)}
               />
             </View>
           </View>
 
           {/* Notes */}
           <View style={styles.inputGroup}>
-            <Text style={styles.fieldLabel}>Mga Tala (Opsyonal)</Text>
+            <Text style={styles.fieldLabel}>Notes (Optional)</Text>
             <TextInput
+              ref={notesInputRef}
               style={styles.notesInput}
               multiline
               numberOfLines={4}
               maxLength={200}
-              placeholder="Halimbawa: Kapitbahay mula sa Purok 2. Madalas magbayad tuwing Sabado."
+              placeholder="e.g. Neighbor from Purok 2. Usually pays on Saturdays."
               placeholderTextColor={COLORS.textMuted}
               value={notes}
               onChangeText={setNotes}
@@ -161,17 +253,26 @@ export default function AddBorrowerScreen({ navigation }: Props) {
               <Ionicons name="person-outline" size={20} color={COLORS.primary} />
             </View>
             <View style={styles.previewInfo}>
-              <Text style={styles.previewName}>{customerName || 'Bagong Customer'}</Text>
-              <Text style={styles.previewBalance}>Natitirang Bayad: ₱0.00</Text>
+              <Text style={styles.previewName}>{customerName || 'New Customer'}</Text>
+              <Text style={styles.previewBalance}>
+                Outstanding Balance: ₱{(existingSummary?.currentBalance ?? 0).toFixed(2)}
+              </Text>
             </View>
           </View>
 
           <View style={styles.previewStatusBadge}>
-            <Text style={styles.previewStatusBadgeText}>Katayuan: Wala Pang Hiniram</Text>
+            <Text style={styles.previewStatusBadgeText}>
+              Status:{' '}
+              {existingSummary
+                ? getBorrowerStatusLabel(existingSummary.status)
+                : 'New Borrower'}
+            </Text>
           </View>
 
           <Text style={styles.previewHelperText}>
-            Lalabas ang customer na ito sa iyong Talaan pagkatapos i-save. Maaari mo nang itala ang mga hiniram na produkto o cash.
+            {isEditMode
+              ? 'All existing debt records, payments, and balances for this customer will remain intact.'
+              : 'This customer will appear in your Ledger after saving. You can then record borrowed items or cash.'}
           </Text>
         </View>
 
@@ -182,8 +283,15 @@ export default function AddBorrowerScreen({ navigation }: Props) {
             activeOpacity={0.85}
             onPress={handleSave}
           >
-            <MaterialCommunityIcons name="account-plus-outline" size={18} color="#FFFFFF" style={styles.saveIcon} />
-            <Text style={styles.saveButtonText}>I-save ang Nangutang</Text>
+            <MaterialCommunityIcons
+              name={isEditMode ? 'content-save-outline' : 'account-plus-outline'}
+              size={18}
+              color="#FFFFFF"
+              style={styles.saveIcon}
+            />
+            <Text style={styles.saveButtonText}>
+              {isEditMode ? 'Save Changes' : 'Save Borrower'}
+            </Text>
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -191,13 +299,15 @@ export default function AddBorrowerScreen({ navigation }: Props) {
             activeOpacity={0.85}
             onPress={handleCancel}
           >
-            <Text style={styles.cancelButtonText}>Kanselahin</Text>
+            <Text style={styles.cancelButtonText}>Cancel</Text>
           </TouchableOpacity>
         </View>
+          </>
+        )}
 
         {/* Spacer for bottom navigation */}
         <View style={{ height: 100 }} />
-      </ScrollView>
+      </KeyboardAwareScrollView>
 
       <BottomTabBar activeTab="Ledger" navigation={navigation} />
 
@@ -213,9 +323,9 @@ export default function AddBorrowerScreen({ navigation }: Props) {
       >
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>May hiniram ba siya?</Text>
+            <Text style={styles.modalTitle}>Add an initial debt?</Text>
             <Text style={styles.modalMessage}>
-              Gusto mo bang magdagdag ng unang hiniram (produkto o cash) para kay {createdBorrower?.name}?
+              Would you like to record a borrowed item or cash for {createdBorrower?.name} now?
             </Text>
 
             <View style={styles.modalActionsVertical}>
@@ -235,7 +345,7 @@ export default function AddBorrowerScreen({ navigation }: Props) {
                   }
                 }}
               >
-                <Text style={styles.modalBtnPrimaryText}>+ Magdagdag ng Hiniram</Text>
+                <Text style={styles.modalBtnPrimaryText}>+ Add Debt</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
@@ -245,7 +355,7 @@ export default function AddBorrowerScreen({ navigation }: Props) {
                   navigation.goBack();
                 }}
               >
-                <Text style={styles.modalBtnSecondaryText}>Mamaya Na</Text>
+                <Text style={styles.modalBtnSecondaryText}>Later</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -261,15 +371,17 @@ export default function AddBorrowerScreen({ navigation }: Props) {
       >
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>I-save ang borrower?</Text>
+            <Text style={styles.modalTitle}>
+              {isEditMode ? 'Update borrower?' : 'Save borrower?'}
+            </Text>
             <View style={styles.modalInfoContainer}>
               <View style={styles.modalInfoRow}>
-                <Text style={styles.modalInfoLabel}>Pangalan:</Text>
+                <Text style={styles.modalInfoLabel}>Name:</Text>
                 <Text style={styles.modalInfoValue}>{customerName}</Text>
               </View>
               {contactNumber ? (
                 <View style={styles.modalInfoRow}>
-                  <Text style={styles.modalInfoLabel}>Numero:</Text>
+                  <Text style={styles.modalInfoLabel}>Phone:</Text>
                   <Text style={styles.modalInfoValue}>{contactNumber}</Text>
                 </View>
               ) : null}
@@ -280,14 +392,14 @@ export default function AddBorrowerScreen({ navigation }: Props) {
                 style={[styles.modalBtn, styles.modalBtnPrimary]}
                 onPress={handleConfirmSave}
               >
-                <Text style={styles.modalBtnPrimaryText}>I-save</Text>
+                <Text style={styles.modalBtnPrimaryText}>Save</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
                 style={[styles.modalBtn, styles.modalBtnSecondary]}
                 onPress={() => setShowConfirmModal(false)}
               >
-                <Text style={styles.modalBtnSecondaryText}>Kanselahin</Text>
+                <Text style={styles.modalBtnSecondaryText}>Cancel</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -428,7 +540,7 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: '#FCEAE3',
+    backgroundColor: COLORS.avatarBg,
     alignItems: 'center',
     justifyContent: 'center',
   },

@@ -3,7 +3,6 @@ import {
   StyleSheet,
   Text,
   View,
-  ScrollView,
   TouchableOpacity,
   TextInput,
   Platform,
@@ -15,6 +14,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import HeaderBar from '../../components/HeaderBar';
+import KeyboardAwareScrollView from '../../components/KeyboardAwareScrollView';
 import { COLORS, SPACING, ROUNDS } from '../../theme';
 import { RootStackParamList } from '../../navigation/AppNavigator';
 import { borrowerService } from '../../services/borrowerService';
@@ -81,18 +81,16 @@ export default function ArchivedBorrowersScreen({ navigation }: Props) {
       {/* 1. Header Bar */}
       <HeaderBar onBack={() => navigation.goBack()} showProfile={false} />
 
-      <ScrollView
+      <KeyboardAwareScrollView
         style={styles.scrollView}
         contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
       >
         {/* Subheader */}
         <View style={styles.subheader}>
           <View style={styles.subheaderTextContainer}>
-            <Text style={styles.subheaderTitle}>Mga Nakatagong Borrower</Text>
+            <Text style={styles.subheaderTitle}>Archived Borrowers</Text>
             <Text style={styles.subheaderSubtitle}>
-              {borrowers.length} na account ang naka-archive
+              {borrowers.length} archived {borrowers.length === 1 ? 'account' : 'accounts'}
             </Text>
           </View>
         </View>
@@ -102,7 +100,7 @@ export default function ArchivedBorrowersScreen({ navigation }: Props) {
           <Feather name="search" size={16} color={COLORS.textMuted} style={styles.searchIcon} />
           <TextInput
             style={styles.searchInput}
-            placeholder="Maghanap sa mga nakatago..."
+            placeholder="Search archived borrowers..."
             placeholderTextColor={COLORS.textMuted}
             value={searchQuery}
             onChangeText={setSearchQuery}
@@ -116,7 +114,7 @@ export default function ArchivedBorrowersScreen({ navigation }: Props) {
           ) : filteredBorrowers.length === 0 ? (
             <View style={styles.emptyContainer}>
               <MaterialCommunityIcons name="archive-off-outline" size={48} color={COLORS.textMuted} />
-              <Text style={styles.emptyText}>Wala pang nakatagong borrower.</Text>
+              <Text style={styles.emptyText}>No archived borrowers yet.</Text>
             </View>
           ) : (
             filteredBorrowers.map((borrower) => {
@@ -144,7 +142,7 @@ export default function ArchivedBorrowersScreen({ navigation }: Props) {
                     <View style={styles.borrowerInfo}>
                       <Text style={styles.borrowerName}>{borrower.name}</Text>
                       <Text style={styles.archiveDateText}>
-                        Nakatago noong {archiveDate}
+                        Archived on {archiveDate}
                       </Text>
                     </View>
                   </View>
@@ -155,7 +153,7 @@ export default function ArchivedBorrowersScreen({ navigation }: Props) {
             })
           )}
         </View>
-      </ScrollView>
+      </KeyboardAwareScrollView>
     </SafeAreaView>
   );
 }
@@ -230,14 +228,14 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: '#F3EFEA',
+    backgroundColor: COLORS.avatarBg,
     alignItems: 'center',
     justifyContent: 'center',
   },
   avatarText: {
     fontSize: 14,
     fontWeight: 'bold',
-    color: COLORS.primary,
+    color: COLORS.avatarText,
   },
   borrowerInfo: {
     justifyContent: 'center',

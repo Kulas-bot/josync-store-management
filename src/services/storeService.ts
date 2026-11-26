@@ -1,3 +1,4 @@
+import { runInTransaction } from '../database';
 import { storeRepository } from '../repository/storeRepository';
 import { Store } from '../types/db';
 
@@ -54,21 +55,23 @@ export const storeService = {
       throw new Error('Store name is required.');
     }
 
-    const store = await storeRepository.getStoreById(id);
-    if (!store) {
-      throw new Error('Store could not be found.');
-    }
+    await runInTransaction(async () => {
+      const store = await storeRepository.getStoreById(id);
+      if (!store) {
+        throw new Error('Store could not be found.');
+      }
 
-    // Check duplicate with another store
-    const existing = await storeRepository.getAllStores();
-    const isDuplicate = existing.some(
-      (s) => s.id !== id && s.name.toLowerCase() === trimmedName.toLowerCase()
-    );
-    if (isDuplicate) {
-      throw new Error(`Store "${trimmedName}" already exists.`);
-    }
+      // Check duplicate with another store (case-insensitive)
+      const existing = await storeRepository.getAllStores();
+      const isDuplicate = existing.some(
+        (s) => s.id !== id && s.name.toLowerCase() === trimmedName.toLowerCase()
+      );
+      if (isDuplicate) {
+        throw new Error(`Store "${trimmedName}" already exists.`);
+      }
 
-    await storeRepository.updateStore(id, trimmedName);
+      await storeRepository.updateStore(id, trimmedName);
+    });
   },
 
   async deleteStore(id: string): Promise<void> {

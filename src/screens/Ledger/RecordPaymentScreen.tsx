@@ -3,7 +3,6 @@ import {
   StyleSheet,
   Text,
   View,
-  ScrollView,
   TouchableOpacity,
   TextInput,
   Modal,
@@ -13,7 +12,7 @@ import {
 } from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { StatusBar } from 'expo-status-bar';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   MaterialCommunityIcons,
   Ionicons,
@@ -22,11 +21,29 @@ import {
 } from '@expo/vector-icons';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import HeaderBar from '../../components/HeaderBar';
+import BottomTabBar from '../../components/BottomTabBar';
+import KeyboardAwareScrollView from '../../components/KeyboardAwareScrollView';
 import { useFocusEffect } from '@react-navigation/native';
 import { COLORS, SPACING, ROUNDS } from '../../theme';
 import { RootStackParamList } from '../../navigation/AppNavigator';
-import { borrowerService } from '../../services/borrowerService';
+import {
+  borrowerService,
+  BorrowerStatus,
+  BorrowerSummary,
+  getBorrowerStatusLabel,
+} from '../../services/borrowerService';
 import { paymentService } from '../../services/paymentService';
+import {
+  formatDisplayDate,
+  formatPickerDateToYMD,
+  getTodayPHDateString,
+  isFuturePHDate,
+  phDateStringToPickerDate,
+} from '../../utils/date';
+import {
+  parseWholePesoInput,
+  sanitizeMonetaryInput,
+} from '../../utils/money';
 
 // ─── Types & Configuration ───────────────────────────────────────────────────
 
@@ -35,19 +52,17 @@ type Props = NativeStackScreenProps<RootStackParamList, 'RecordPayment'>;
 // ─── Main Screen ──────────────────────────────────────────────────────────────
 
 export default function RecordPaymentScreen({ route, navigation }: Props) {
-  const insets = useSafeAreaInsets();
-  const bottomPadding = insets.bottom;
-  const barHeight = 68 + bottomPadding;
   const { borrowerId, borrowerName } = route.params;
 
   const [outstandingBalance, setOutstandingBalance] = useState(0);
+  const [borrowerSummary, setBorrowerSummary] = useState<BorrowerSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [paymentAmount, setPaymentAmount] = useState('');
   const [notes, setNotes] = useState('');
-  const [paymentDateObject, setPaymentDateObject] = useState(new Date());
+  const [paymentDate, setPaymentDate] = useState<string>(() => getTodayPHDateString());
   const [showDatePicker, setShowDatePicker] = useState(false);
 
-  const formattedPaymentDate = paymentDateObject.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
+  const formattedPaymentDate = formatDisplayDate(paymentDate, 'long');
 
   // UI state hooks
   const [showConfirmModal, setShowConfirmModal] = useState(false);
@@ -57,8 +72,9 @@ export default function RecordPaymentScreen({ route, navigation }: Props) {
   const loadBalance = async () => {
     try {
       setLoading(true);
-      const balance = await borrowerService.getCurrentBalance(borrowerId);
-      setOutstandingBalance(balance);
+      const summary = await borrowerService.getBorrowerSummary(borrowerId);
+      setBorrowerSummary(summary);
+      setOutstandingBalance(summary.currentBalance);
     } catch (err) {
       console.log(err);
     } finally {
@@ -72,20 +88,39 @@ export default function RecordPaymentScreen({ route, navigation }: Props) {
     }, [borrowerId])
   );
 
-  // Sanitized amount calculation
-  const numericAmount = parseFloat(paymentAmount) || 0;
-  const remainingBalance = outstandingBalance - numericAmount;
+  // Whole-peso amount & date validation
+  const amountParse = parseWholePesoInput(paymentAmount, 'Payment amount');
+  const numericAmount = amountParse.valid && amountParse.value !== null ? amountParse.value : 0;
+  const remainingBalance = Math.max(0, Math.round((outstandingBalance - numericAmount) * 100) / 100);
+  const earliestBorrowingDate = borrowerSummary?.earliestBorrowingDate ?? null;
+  const isArchived = Boolean(borrowerSummary?.borrower.deleted_at);
 
   // Validation rules
-  const isEmptyOrZero = paymentAmount.trim() === '' || numericAmount <= 0;
-  const isOverpaid = numericAmount > outstandingBalance;
-  const isValid = !isEmptyOrZero && !isOverpaid;
+  const hasOutstandingBalance = outstandingBalance > 0;
+  const isEmpty = paymentAmount.trim() === '';
+  const hasInvalidAmount = !isEmpty && !amountParse.valid;
+  const isEmptyOrZero = isEmpty || !amountParse.valid || numericAmount <= 0;
+  const isOverpaid = amountParse.valid && numericAmount > outstandingBalance;
+  const isFutureDate = isFuturePHDate(paymentDate);
+  const isBeforeFirstBorrow =
+    Boolean(earliestBorrowingDate) && paymentDate < earliestBorrowingDate!;
+  const isValid =
+    !isArchived &&
+    hasOutstandingBalance &&
+    !isEmptyOrZero &&
+    !isOverpaid &&
+    !isFutureDate &&
+    !isBeforeFirstBorrow;
+
+  // Current derived status
+  const currentStatus: BorrowerStatus = borrowerSummary?.status ?? 'NEW';
+  const currentStatusLabel = getBorrowerStatusLabel(currentStatus);
 
   // Status after payment
-  let statusAfterPayment = 'Bahagyang Bayad';
+  let statusAfterPayment = 'Partially Paid';
   let statusBadgeColor = '#F59E0B'; // Orange
   if (remainingBalance === 0) {
-    statusAfterPayment = 'Bayad na';
+    statusAfterPayment = 'Fully Paid';
     statusBadgeColor = '#2D8A4E'; // Green
   }
 
@@ -96,9 +131,31 @@ export default function RecordPaymentScreen({ route, navigation }: Props) {
   };
 
   const handleConfirmPayment = async () => {
-    const today = new Date();
-    if (paymentDateObject > today) {
-      Alert.alert('Maling Petsa', 'Hindi maaaring pumili ng petsa sa hinaharap.');
+    if (isArchived) {
+      Alert.alert(
+        'Archived Borrower',
+        'This borrower is archived. Restore the borrower before recording a payment.'
+      );
+      return;
+    }
+
+    if (!amountParse.valid || amountParse.value === null) {
+      Alert.alert('Invalid Amount', amountParse.error || 'Please enter a valid whole peso amount.');
+      return;
+    }
+
+    if (isFuturePHDate(paymentDate)) {
+      Alert.alert('Invalid Date', 'Payment date cannot be in the future.');
+      return;
+    }
+
+    if (earliestBorrowingDate && paymentDate < earliestBorrowingDate) {
+      Alert.alert(
+        'Invalid Date',
+        `Payment date cannot be earlier than the first borrowing date (${formatDisplayDate(
+          earliestBorrowingDate
+        )}).`
+      );
       return;
     }
 
@@ -106,7 +163,7 @@ export default function RecordPaymentScreen({ route, navigation }: Props) {
 
     try {
       setSaving(true);
-      await paymentService.recordPayment(borrowerId, numericAmount, paymentDateObject.toISOString(), notes);
+      await paymentService.recordPayment(borrowerId, amountParse.value, paymentDate, notes);
 
       // Show success snackbar and redirect
       setShowToast(true);
@@ -115,7 +172,7 @@ export default function RecordPaymentScreen({ route, navigation }: Props) {
         navigation.goBack();
       }, 1200);
     } catch (error: any) {
-      Alert.alert('Error', error.message || 'Hindi mai-record ang bayad.');
+      Alert.alert('Cannot Record Payment', error.message || 'Could not record payment.');
     } finally {
       setSaving(false);
     }
@@ -128,17 +185,15 @@ export default function RecordPaymentScreen({ route, navigation }: Props) {
       {/* 1. Header Bar */}
       <HeaderBar onBack={() => navigation.goBack()} />
 
-      <ScrollView
+      <KeyboardAwareScrollView
         style={styles.scrollView}
         contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
       >
         {/* Subheader */}
         <View style={styles.subheader}>
           <View style={styles.subheaderTextContainer}>
-            <Text style={styles.subheaderTitle}>Itala ang Bayad</Text>
-            <Text style={styles.subheaderSubtitle}>Itala ang bayad ng customer.</Text>
+            <Text style={styles.subheaderTitle}>Record Payment</Text>
+            <Text style={styles.subheaderSubtitle}>Record a customer payment.</Text>
           </View>
         </View>
 
@@ -154,18 +209,20 @@ export default function RecordPaymentScreen({ route, navigation }: Props) {
 
               <View style={styles.infoTopRow}>
                 <View>
-                  <Text style={styles.infoLabel}>Nangutang</Text>
-                  <Text style={styles.borrowerName}>{borrowerName}</Text>
+                  <Text style={styles.infoLabel}>Borrower</Text>
+                  <Text style={styles.borrowerName}>
+                    {borrowerSummary?.borrower.name || borrowerName}
+                  </Text>
                 </View>
 
                 {/* Status Badge */}
                 <View style={styles.statusBadgeUnpaid}>
-                  <Text style={styles.statusBadgeTextUnpaid}>May Utang</Text>
+                  <Text style={styles.statusBadgeTextUnpaid}>{currentStatusLabel}</Text>
                 </View>
               </View>
 
               <View style={styles.infoBottom}>
-                <Text style={styles.infoLabel}>Natitirang Bayad</Text>
+                <Text style={styles.infoLabel}>Outstanding Balance</Text>
                 <Text style={styles.outstandingBalanceValue}>₱{outstandingBalance.toFixed(2)}</Text>
               </View>
             </>
@@ -176,22 +233,22 @@ export default function RecordPaymentScreen({ route, navigation }: Props) {
         <View style={styles.card}>
           <View style={styles.cardHeaderRow}>
             <MaterialCommunityIcons name="cash-register" size={18} color={COLORS.text} />
-            <Text style={styles.cardTitle}>Detalye ng Bayad</Text>
+            <Text style={styles.cardTitle}>Payment Details</Text>
           </View>
 
           {/* Payment Amount Input */}
           <View style={styles.inputGroup}>
-            <Text style={styles.fieldLabel}>Halaga ng Bayad</Text>
+            <Text style={styles.fieldLabel}>Payment Amount (Whole Pesos)</Text>
             <View style={styles.currencyInputRow}>
               <Text style={styles.currencySymbol}>₱</Text>
               <TextInput
                 style={styles.currencyInput}
-                keyboardType="numeric"
-
+                keyboardType="number-pad"
+                placeholder="0"
+                placeholderTextColor="#CCCCCC"
                 value={paymentAmount}
                 onChangeText={(text) => {
-                  const formatted = text.replace(/[^0-9.]/g, '');
-                  setPaymentAmount(formatted);
+                  setPaymentAmount(sanitizeMonetaryInput(text));
                 }}
               />
             </View>
@@ -200,7 +257,7 @@ export default function RecordPaymentScreen({ route, navigation }: Props) {
 
           {/* Payment Date Input */}
           <View style={styles.inputGroup}>
-            <Text style={styles.fieldLabel}>Petsa ng Bayad</Text>
+            <Text style={styles.fieldLabel}>Payment Date</Text>
             <TouchableOpacity
               style={styles.dateSelector}
               activeOpacity={0.7}
@@ -213,32 +270,48 @@ export default function RecordPaymentScreen({ route, navigation }: Props) {
 
           {showDatePicker && (
             <DateTimePicker
-              value={paymentDateObject}
+              value={phDateStringToPickerDate(paymentDate)}
               mode="date"
               display="default"
-              maximumDate={new Date()}
+              minimumDate={
+                earliestBorrowingDate
+                  ? phDateStringToPickerDate(earliestBorrowingDate)
+                  : undefined
+              }
+              maximumDate={phDateStringToPickerDate(getTodayPHDateString())}
               onChange={(event, selectedDate) => {
                 setShowDatePicker(Platform.OS === 'ios');
-                if (selectedDate) {
-                  if (selectedDate > new Date()) {
-                    Alert.alert('Maling Petsa', 'Hindi maaaring pumili ng petsa sa hinaharap.');
-                    return;
-                  }
-                  setPaymentDateObject(selectedDate);
+                if (event.type === 'dismissed' || !selectedDate) {
+                  return;
                 }
+                const pickedYMD = formatPickerDateToYMD(selectedDate);
+                if (isFuturePHDate(pickedYMD)) {
+                  Alert.alert('Invalid Date', 'Payment date cannot be in the future.');
+                  return;
+                }
+                if (earliestBorrowingDate && pickedYMD < earliestBorrowingDate) {
+                  Alert.alert(
+                    'Invalid Date',
+                    `Payment date cannot be earlier than the first borrowing date (${formatDisplayDate(
+                      earliestBorrowingDate
+                    )}).`
+                  );
+                  return;
+                }
+                setPaymentDate(pickedYMD);
               }}
             />
           )}
 
           {/* Notes Input */}
           <View style={styles.inputGroup}>
-            <Text style={styles.fieldLabel}>Mga Tala (Opsyonal)</Text>
+            <Text style={styles.fieldLabel}>Notes (Optional)</Text>
             <TextInput
               style={styles.notesInput}
               multiline
               numberOfLines={2}
               maxLength={150}
-              placeholder="Halimbawa: Nagbayad pagkatapos ng klase."
+              placeholder="e.g. Paid after class."
               placeholderTextColor={COLORS.textMuted}
               value={notes}
               onChangeText={setNotes}
@@ -249,27 +322,27 @@ export default function RecordPaymentScreen({ route, navigation }: Props) {
         {/* 4. Payment Summary Card */}
         {!isEmptyOrZero && !isOverpaid ? (
           <View style={styles.summaryBox}>
-            <Text style={styles.summaryBoxTitle}>Buod ng Bayad</Text>
+            <Text style={styles.summaryBoxTitle}>Payment Summary</Text>
 
             <View style={styles.summaryBoxRow}>
-              <Text style={styles.summaryBoxLabel}>Natitirang Bayad</Text>
+              <Text style={styles.summaryBoxLabel}>Current Balance</Text>
               <Text style={styles.summaryBoxValue}>₱{outstandingBalance.toFixed(2)}</Text>
             </View>
 
             <View style={styles.summaryBoxRow}>
-              <Text style={styles.summaryBoxLabel}>- Halaga ng Bayad</Text>
+              <Text style={styles.summaryBoxLabel}>- Payment Amount</Text>
               <Text style={styles.summaryBoxValuePaid}>-₱{numericAmount.toFixed(2)}</Text>
             </View>
 
             <View style={styles.summaryBoxDivider} />
 
             <View style={styles.summaryBoxRow}>
-              <Text style={styles.summaryBoxLabelRemaining}>Natitirang Bayad</Text>
+              <Text style={styles.summaryBoxLabelRemaining}>Remaining Balance</Text>
               <Text style={styles.summaryBoxValueRemaining}>₱{remainingBalance.toFixed(2)}</Text>
             </View>
 
             <View style={styles.summaryStatusRow}>
-              <Text style={styles.summaryBoxLabel}>Katayuan Pagkatapos Magbayad</Text>
+              <Text style={styles.summaryBoxLabel}>Status After Payment</Text>
               <View style={[styles.statusBadgeAfter, { backgroundColor: statusBadgeColor }]}>
                 <Text style={styles.statusBadgeTextAfter}>{statusAfterPayment}</Text>
               </View>
@@ -278,10 +351,28 @@ export default function RecordPaymentScreen({ route, navigation }: Props) {
         ) : null}
 
         {/* Validation Errors & Prompts */}
-        {isEmptyOrZero ? (
+        {isArchived ? (
+          <View style={styles.alertBoxError}>
+            <MaterialCommunityIcons name="alert-circle-outline" size={16} color="#D32F2F" />
+            <Text style={styles.alertTextError}>
+              This borrower is archived. Restore the borrower before recording a payment.
+            </Text>
+          </View>
+        ) : null}
+
+        {isEmpty ? (
           <View style={styles.alertBoxInfo}>
             <Ionicons name="information-circle-outline" size={16} color={COLORS.textMuted} />
-            <Text style={styles.alertTextInfo}>Mangyaring ilagay ang halaga ng bayad.</Text>
+            <Text style={styles.alertTextInfo}>Please enter a whole peso payment amount.</Text>
+          </View>
+        ) : null}
+
+        {hasInvalidAmount ? (
+          <View style={styles.alertBoxError}>
+            <MaterialCommunityIcons name="alert-circle-outline" size={16} color="#D32F2F" />
+            <Text style={styles.alertTextError}>
+              {amountParse.error || 'Please enter a valid whole peso amount.'}
+            </Text>
           </View>
         ) : null}
 
@@ -289,7 +380,16 @@ export default function RecordPaymentScreen({ route, navigation }: Props) {
           <View style={styles.alertBoxError}>
             <MaterialCommunityIcons name="alert-circle-outline" size={16} color="#D32F2F" />
             <Text style={styles.alertTextError}>
-              Ang halaga ng bayad ay lampas sa natitirang utang ng customer.
+              Payment amount cannot exceed the customer's outstanding balance.
+            </Text>
+          </View>
+        ) : null}
+
+        {isBeforeFirstBorrow && earliestBorrowingDate ? (
+          <View style={styles.alertBoxError}>
+            <MaterialCommunityIcons name="alert-circle-outline" size={16} color="#D32F2F" />
+            <Text style={styles.alertTextError}>
+              Payment date cannot be earlier than the first borrowing date ({formatDisplayDate(earliestBorrowingDate)}).
             </Text>
           </View>
         ) : null}
@@ -303,7 +403,7 @@ export default function RecordPaymentScreen({ route, navigation }: Props) {
             disabled={!isValid}
           >
             <MaterialCommunityIcons name="check-circle-outline" size={18} color="#FFFFFF" style={styles.saveIcon} />
-            <Text style={styles.saveButtonText}>Itala ang Bayad</Text>
+            <Text style={styles.saveButtonText}>Record Payment</Text>
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -311,13 +411,13 @@ export default function RecordPaymentScreen({ route, navigation }: Props) {
             activeOpacity={0.85}
             onPress={() => navigation.goBack()}
           >
-            <Text style={styles.cancelButtonText}>Kanselahin</Text>
+            <Text style={styles.cancelButtonText}>Cancel</Text>
           </TouchableOpacity>
         </View>
 
         {/* Spacer for bottom navigation */}
         <View style={{ height: 100 }} />
-      </ScrollView>
+      </KeyboardAwareScrollView>
 
       {/* 6. Centered Confirmation Dialog Modal */}
       <Modal
@@ -328,40 +428,47 @@ export default function RecordPaymentScreen({ route, navigation }: Props) {
       >
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>I-save ang bayad?</Text>
+            <Text style={styles.modalTitle}>Save payment?</Text>
             <Text style={styles.modalMessage}>
-              Mangyaring suriin ang mga detalye ng bayad bago ito i-save.
+              Please review the payment details before saving. Saved transactions cannot be edited or cancelled.
             </Text>
 
             <View style={styles.modalDetails}>
               <View style={styles.modalRow}>
-                <Text style={styles.modalLabel}>Nangutang</Text>
-                <Text style={styles.modalValueBold}>{borrowerName}</Text>
+                <Text style={styles.modalLabel}>Borrower</Text>
+                <Text style={styles.modalValueBold}>
+                  {borrowerSummary?.borrower.name || borrowerName}
+                </Text>
               </View>
 
               <View style={styles.modalRow}>
-                <Text style={styles.modalLabel}>Natitirang Bayad</Text>
+                <Text style={styles.modalLabel}>Transaction Type</Text>
+                <Text style={styles.modalValue}>Payment</Text>
+              </View>
+
+              <View style={styles.modalRow}>
+                <Text style={styles.modalLabel}>Current Balance</Text>
                 <Text style={styles.modalValue}>₱{outstandingBalance.toFixed(2)}</Text>
               </View>
 
               <View style={styles.modalRow}>
-                <Text style={styles.modalLabel}>Halaga ng Bayad</Text>
+                <Text style={styles.modalLabel}>Payment Amount</Text>
                 <Text style={styles.modalValuePaid}>₱{numericAmount.toFixed(2)}</Text>
               </View>
 
               <View style={styles.modalRow}>
-                <Text style={styles.modalLabelRemaining}>Natitirang Bayad</Text>
+                <Text style={styles.modalLabelRemaining}>Remaining Balance</Text>
                 <Text style={styles.modalValueRemaining}>₱{remainingBalance.toFixed(2)}</Text>
               </View>
 
               <View style={styles.modalRow}>
-                <Text style={styles.modalLabel}>Petsa ng Bayad</Text>
+                <Text style={styles.modalLabel}>Payment Date</Text>
                 <Text style={styles.modalValue}>{formattedPaymentDate}</Text>
               </View>
 
               {notes.trim() !== '' ? (
                 <View style={styles.modalRowColumn}>
-                  <Text style={styles.modalLabel}>Mga Tala</Text>
+                  <Text style={styles.modalLabel}>Notes</Text>
                   <Text style={styles.modalValueNotes}>"{notes}"</Text>
                 </View>
               ) : null}
@@ -373,14 +480,14 @@ export default function RecordPaymentScreen({ route, navigation }: Props) {
                 style={styles.modalCancelBtn}
                 onPress={() => setShowConfirmModal(false)}
               >
-                <Text style={styles.modalCancelText}>Kanselahin</Text>
+                <Text style={styles.modalCancelText}>Cancel</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
                 style={styles.modalConfirmBtn}
                 onPress={handleConfirmPayment}
               >
-                <Text style={styles.modalConfirmText}>I-save</Text>
+                <Text style={styles.modalConfirmText}>Save</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -392,69 +499,17 @@ export default function RecordPaymentScreen({ route, navigation }: Props) {
         <View style={styles.toastContainer}>
           <View style={styles.toastContent}>
             <Text style={styles.toastTitle}>
-              ✓ Matagumpay na naitala ang bayad na ₱{numericAmount.toFixed(2)}.
+              ✓ Payment of ₱{numericAmount.toFixed(2)} recorded successfully.
             </Text>
             <Text style={styles.toastSubtitle}>
-              Natitirang Utang: ₱{remainingBalance.toFixed(2)}
+              Outstanding Balance: ₱{remainingBalance.toFixed(2)}
             </Text>
           </View>
         </View>
       )}
 
-      {/* 8. Mock Bottom Navigation Bar */}
-      <View style={[styles.bottomTabBar, { height: barHeight, paddingBottom: bottomPadding }]}>
-        {/* Home */}
-        <TouchableOpacity
-          style={styles.tabButton}
-          activeOpacity={0.8}
-          onPress={() => navigation.navigate('Dashboard')}
-        >
-          <MaterialCommunityIcons name="storefront-outline" size={22} color={COLORS.textMuted} />
-          <Text style={styles.inactiveTabText}>Home</Text>
-        </TouchableOpacity>
-
-        {/* Inventory */}
-        <TouchableOpacity
-          style={styles.tabButton}
-          activeOpacity={0.8}
-          onPress={() => navigation.navigate('Inventory')}
-        >
-          <MaterialCommunityIcons name="archive-outline" size={22} color={COLORS.textMuted} />
-          <Text style={styles.inactiveTabText}>Paninda</Text>
-        </TouchableOpacity>
-
-        {/* List */}
-        <TouchableOpacity
-          style={styles.tabButton}
-          activeOpacity={0.8}
-          onPress={() => navigation.navigate('ShoppingList')}
-        >
-          <MaterialCommunityIcons name="format-list-bulleted" size={22} color={COLORS.textMuted} />
-          <Text style={styles.inactiveTabText}>Listahan</Text>
-        </TouchableOpacity>
-
-        {/* Ledger (active) */}
-        <TouchableOpacity
-          style={styles.tabButton}
-          activeOpacity={0.8}
-          onPress={() => navigation.navigate('Ledger')}
-        >
-          <View style={styles.activeTabOutline}>
-            <Feather name="book-open" size={22} color={COLORS.primary} />
-          </View>
-          <Text style={styles.activeTabText}>Utang</Text>
-        </TouchableOpacity>
-
-        {/* Reports */}
-        <TouchableOpacity
-          style={styles.tabButton}
-          activeOpacity={0.8}
-          onPress={() => navigation.navigate('Reports')}
-        >
-          <Ionicons name="bar-chart-outline" size={22} color={COLORS.textMuted} />
-          <Text style={styles.inactiveTabText}>Buod</Text>
-        </TouchableOpacity>
-      </View>
+      {/* 8. Bottom Navigation Bar */}
+      <BottomTabBar activeTab="Ledger" navigation={navigation} />
     </SafeAreaView>
   );
 }

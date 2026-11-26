@@ -17,15 +17,19 @@ import PaymentHistoryScreen from '../screens/Ledger/PaymentHistoryScreen';
 import ReportsScreen from '../screens/Reports/ReportsScreen';
 import AllBorrowersScreen from '../screens/Ledger/AllBorrowersScreen';
 import AddBorrowerScreen from '../screens/Ledger/AddBorrowerScreen';
-import SplashScreen from '../screens/Splash/SplashScreen';
 import SalesHistoryScreen from '../screens/Sales/SalesHistoryScreen';
 import ArchivedBorrowersScreen from '../screens/Ledger/ArchivedBorrowersScreen';
+import SettingsScreen from '../screens/Settings/SettingsScreen';
+import { COLORS } from '../theme';
 
 export type RootStackParamList = {
-  Splash: undefined;
   Dashboard: undefined;
-  Inventory: undefined;
-  CategoryProducts: { categoryId: string; categoryName: string };
+  Inventory: { stockFilter?: 'all' | 'low' | 'out' } | undefined;
+  CategoryProducts: {
+    categoryId: string;
+    categoryName: string;
+    initialFilter?: 'ALL' | 'LOW' | 'OUT';
+  };
   AddCategory: { editCategoryId?: string } | undefined;
   AddProduct: { categoryId: string; categoryName: string; editProductId?: string };
   ShoppingList: undefined;
@@ -39,8 +43,9 @@ export type RootStackParamList = {
   PaymentHistory: { borrowerId: string; borrowerName: string };
   Reports: undefined;
   AllBorrowers: undefined;
-  AddBorrower: undefined;
+  AddBorrower: { editBorrowerId?: string } | undefined;
   ArchivedBorrowers: undefined;
+  Settings: undefined;
 };
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
@@ -49,12 +54,12 @@ export default function AppNavigator() {
   return (
     <NavigationContainer>
       <Stack.Navigator
-        initialRouteName="Splash"
+        initialRouteName="Dashboard"
         screenOptions={{
           headerShown: false, // Each screen manages its own custom header row
+          contentStyle: { backgroundColor: COLORS.background },
         }}
       >
-        <Stack.Screen name="Splash" component={SplashScreen} />
         <Stack.Screen name="Dashboard" component={DashboardScreen} />
         <Stack.Screen name="Inventory" component={InventoryScreen} />
         <Stack.Screen name="CategoryProducts" component={CategoryProductsScreen} />
@@ -73,6 +78,7 @@ export default function AppNavigator() {
         <Stack.Screen name="AllBorrowers" component={AllBorrowersScreen} />
         <Stack.Screen name="AddBorrower" component={AddBorrowerScreen} />
         <Stack.Screen name="ArchivedBorrowers" component={ArchivedBorrowersScreen} />
+        <Stack.Screen name="Settings" component={SettingsScreen} />
       </Stack.Navigator>
     </NavigationContainer>
   );

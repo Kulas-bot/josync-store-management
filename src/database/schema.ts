@@ -5,6 +5,7 @@ export const CREATE_CATEGORIES_TABLE = `
   CREATE TABLE IF NOT EXISTS categories (
     id TEXT PRIMARY KEY NOT NULL,
     name TEXT NOT NULL,
+    icon TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     deleted_at TEXT
@@ -62,6 +63,7 @@ export const CREATE_BORROWED_ITEMS_TABLE = `
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     deleted_at TEXT,
+    cancellation_reason TEXT,
     quantity INTEGER NOT NULL DEFAULT 1,
     FOREIGN KEY (borrower_id) REFERENCES borrowers (id) ON DELETE RESTRICT ON UPDATE CASCADE,
     FOREIGN KEY (product_id) REFERENCES products (id) ON DELETE SET NULL ON UPDATE CASCADE
@@ -78,6 +80,7 @@ export const CREATE_PAYMENTS_TABLE = `
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     deleted_at TEXT,
+    cancellation_reason TEXT,
     FOREIGN KEY (borrower_id) REFERENCES borrowers (id) ON DELETE RESTRICT ON UPDATE CASCADE
   );
 `;
@@ -161,7 +164,7 @@ export const CREATE_INDEX_STORES_NAME_ACTIVE = `
   CREATE UNIQUE INDEX IF NOT EXISTS idx_stores_name_active ON stores (name) WHERE deleted_at IS NULL;
 `;
 
-export const SCHEMA_V1_QUERIES = [
+export const TABLE_CREATION_QUERIES = [
   CREATE_CATEGORIES_TABLE,
   CREATE_STORES_TABLE,
   CREATE_PRODUCTS_TABLE,
@@ -171,6 +174,9 @@ export const SCHEMA_V1_QUERIES = [
   CREATE_DAILY_SALES_TABLE,
   CREATE_SHOPPING_LISTS_TABLE,
   CREATE_SHOPPING_LIST_ITEMS_TABLE,
+];
+
+export const INDEX_CREATION_QUERIES = [
   CREATE_INDEX_PRODUCTS_CATEGORY,
   CREATE_INDEX_PRODUCTS_STORE,
   CREATE_INDEX_BORROWED_ITEMS_BORROWER,
@@ -182,3 +188,9 @@ export const SCHEMA_V1_QUERIES = [
   CREATE_INDEX_CATEGORIES_NAME_ACTIVE,
   CREATE_INDEX_STORES_NAME_ACTIVE,
 ];
+
+export const SCHEMA_V1_QUERIES = [
+  ...TABLE_CREATION_QUERIES,
+  ...INDEX_CREATION_QUERIES,
+];
+

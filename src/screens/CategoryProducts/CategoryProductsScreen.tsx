@@ -3,162 +3,82 @@ import {
   StyleSheet,
   Text,
   View,
-  ScrollView,
   TouchableOpacity,
   TextInput,
   FlatList,
   Platform,
   ActivityIndicator,
   Alert,
-  Modal,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import {
-  MaterialCommunityIcons,
-  Ionicons,
-  FontAwesome5,
-  Feather,
-} from '@expo/vector-icons';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons, Feather, MaterialCommunityIcons } from '@expo/vector-icons';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
-import HeaderBar from '../../components/HeaderBar';
 import { useFocusEffect } from '@react-navigation/native';
+import HeaderBar from '../../components/HeaderBar';
+import BottomTabBar, { useBottomBarHeight } from '../../components/BottomTabBar';
+import { useKeyboardMetrics } from '../../hooks/useKeyboardMetrics';
+import ProductCard, { ManagedProductItem } from '../../components/ProductCard';
+import ProductManagementModals, {
+  AddToListPromptState,
+} from '../../components/ProductManagementModals';
 import { COLORS, SPACING, ROUNDS } from '../../theme';
 import { RootStackParamList } from '../../navigation/AppNavigator';
-import { productService, categoryService, shoppingListService } from '../../services';
-import { Product } from '../../types/db';
-
-// ─── Types ───────────────────────────────────────────────────────────────────
+import {
+  productService,
+  PRODUCT_IN_SHOPPING_LIST_DELETE_ERROR,
+  categoryService,
+  shoppingListService,
+} from '../../services';
+import { resolveCategoryIcon } from '../../constants/categoryIcons';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'CategoryProducts'>;
 
-type StockStatus = 'HIGH' | 'LOW' | 'OUT';
-
-interface ProductUI extends Product {
-  iconName: string;
-  isRestockingLocked: boolean;
-}
-
-// ─── Product Card Component ──────────────────────────────────────────────────
-
-interface ProductCardProps {
-  product: ProductUI;
-  onPress: (product: ProductUI) => void;
-  onActionPress: (product: ProductUI) => void;
-  onDelete: (product: ProductUI) => void;
-}
-
-function ProductCard({ product, onPress, onActionPress, onDelete }: ProductCardProps) {
-  // Styles for stock pills based on status
-  let pillBg = '#E2F7E6';
-  let pillText = '#2D8A4E';
-  let statusDotColor = '#15803D';
-  let labelText = 'Marami';
-
-  if (product.isRestockingLocked) {
-    pillBg = '#FCEAE3';
-    pillText = COLORS.primary;
-    statusDotColor = product.stock_status === 'out' ? '#DC2626' : '#F59E0B';
-    labelText = product.stock_status === 'out' ? 'Ubos' : 'Kaunti';
-  } else if (product.stock_status === 'low') {
-    pillBg = '#FDF0DC';
-    pillText = '#C87619';
-    statusDotColor = '#F59E0B';
-    labelText = 'Kaunti';
-  } else if (product.stock_status === 'out') {
-    pillBg = '#FCE4E4';
-    pillText = '#D32F2F';
-    statusDotColor = '#DC2626';
-    labelText = 'Ubos';
-  }
-
-  return (
-    <TouchableOpacity
-      style={[
-        styles.productCard,
-        product.isRestockingLocked && styles.productCardLocked,
-      ]}
-      activeOpacity={0.75}
-      onPress={() => onPress(product)}
-    >
-      {/* Icon badge left */}
-      <View style={[
-        styles.productIconBadge,
-        product.isRestockingLocked && styles.productIconBadgeLocked,
-      ]}>
-        <MaterialCommunityIcons
-          name={product.isRestockingLocked ? 'cart-arrow-down' : (product.iconName as any)}
-          size={22}
-          color={COLORS.primary}
-        />
-      </View>
-
-      {/* Name and status dot underneath */}
-      <View style={styles.productDetails}>
-        <Text style={styles.productName} numberOfLines={1} ellipsizeMode="tail">
-          {product.name}
-        </Text>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-          <View style={[styles.statusDot, { backgroundColor: statusDotColor }]} />
-          {product.isRestockingLocked && (
-            <Text style={styles.lockedSubtext} numberOfLines={1} ellipsizeMode="tail">
-              Nasa Listahan ng Bibilhin
-            </Text>
-          )}
-        </View>
-      </View>
-
-      {/* Right container: Status pill + right three-dot menu button */}
-      <View style={styles.productRight}>
-        <View style={[styles.statusPill, { backgroundColor: pillBg }]}>
-          <Text style={[styles.statusPillText, { color: pillText }]}>{labelText}</Text>
-        </View>
-        <TouchableOpacity onPress={() => onActionPress(product)} style={{ padding: 6 }}>
-          <Feather name="more-vertical" size={18} color={COLORS.textMuted} />
-        </TouchableOpacity>
-      </View>
-    </TouchableOpacity>
-  );
-}
-
-// ─── Main Screen ──────────────────────────────────────────────────────────────
-
 export default function CategoryProductsScreen({ route, navigation }: Props) {
-  const insets = useSafeAreaInsets();
-  const bottomPadding = insets.bottom;
-  const barHeight = 68 + bottomPadding;
-  const { categoryId, categoryName } = route.params;
+  const barHeight = useBottomBarHeight();
+  const { isKeyboardVisible } = useKeyboardMetrics();
+  const { categoryId, categoryName, initialFilter } = route.params;
 
-  const [activeFilter, setActiveFilter] = useState<'ALL' | 'LOW' | 'OUT'>('ALL');
+  const [activeFilter, setActiveFilter] = useState<'ALL' | 'LOW' | 'OUT'>(
+    initialFilter ?? 'ALL'
+  );
+
+  React.useEffect(() => {
+    setActiveFilter(initialFilter ?? 'ALL');
+  }, [initialFilter]);
+
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedProduct, setSelectedProduct] = useState<ProductUI | null>(null);
+  const [selectedProduct, setSelectedProduct] = useState<ManagedProductItem | null>(null);
   const [statusModalVisible, setStatusModalVisible] = useState(false);
   const [actionModalVisible, setActionModalVisible] = useState(false);
-  const [addToListPrompt, setAddToListPrompt] = useState<{ visible: boolean; productId: string; productName: string }>({ visible: false, productId: '', productName: '' });
-  
-  const [products, setProducts] = useState<ProductUI[]>([]);
+  const [addToListPrompt, setAddToListPrompt] = useState<AddToListPromptState>({
+    visible: false,
+    productId: '',
+    productName: '',
+  });
+
+  const [products, setProducts] = useState<ManagedProductItem[]>([]);
+  const [resolvedCategoryName, setResolvedCategoryName] = useState(categoryName || 'Category');
   const [loading, setLoading] = useState(true);
 
   const loadData = async () => {
     try {
       setLoading(true);
-      const iconName = 'folder-outline';
-      
-      const [categoryProducts, activeList] = await Promise.all([
+      const [category, categoryProducts, activeItemProductIds] = await Promise.all([
+        categoryService.getCategoryById(categoryId),
         productService.getProductsByCategory(categoryId),
-        shoppingListService.getActiveShoppingList(),
+        shoppingListService.getActiveShoppingListProductIds(),
       ]);
 
-      let activeItemProductIds = new Set<string>();
-      if (activeList) {
-        const activeItems = await shoppingListService.getShoppingListItems(activeList.id);
-        activeItemProductIds = new Set(activeItems.map((i) => i.product_id));
-      }
+      const displayCatName = category?.name || categoryName || 'Category';
+      const categoryIconId = resolveCategoryIcon(category?.icon, displayCatName).id;
+      setResolvedCategoryName(displayCatName);
 
-      const uiProducts: ProductUI[] = categoryProducts.map(p => ({
+      const uiProducts: ManagedProductItem[] = categoryProducts.map((p) => ({
         ...p,
-        iconName,
-        isRestockingLocked: activeItemProductIds.has(p.id) && p.stock_status !== 'high',
+        categoryName: displayCatName,
+        categoryIconId,
+        isInActiveShoppingList: activeItemProductIds.has(p.id),
       }));
       setProducts(uiProducts);
     } catch (error) {
@@ -175,11 +95,9 @@ export default function CategoryProductsScreen({ route, navigation }: Props) {
   );
 
   const filteredProducts = products.filter((product) => {
-    // Search filter
     if (searchQuery && !product.name.toLowerCase().includes(searchQuery.toLowerCase())) {
       return false;
     }
-    // Tab pill filter
     if (activeFilter === 'LOW') return product.stock_status === 'low';
     if (activeFilter === 'OUT') return product.stock_status === 'out';
     return true;
@@ -188,7 +106,7 @@ export default function CategoryProductsScreen({ route, navigation }: Props) {
   const lowStockCount = products.filter((p) => p.stock_status === 'low').length;
   const outStockCount = products.filter((p) => p.stock_status === 'out').length;
 
-  const handleProductPress = (product: ProductUI) => {
+  const handleProductPress = (product: ManagedProductItem) => {
     setSelectedProduct(product);
     setStatusModalVisible(true);
   };
@@ -196,12 +114,7 @@ export default function CategoryProductsScreen({ route, navigation }: Props) {
   const handleStatusChange = async (newStatus: 'high' | 'low' | 'out') => {
     if (!selectedProduct) return;
 
-    // Check if user is trying to revert a locked product back to 'high' from Inventory
-    if (newStatus === 'high' && selectedProduct.isRestockingLocked) {
-      Alert.alert(
-        'Naka-lock ang Paninda (Restocking)',
-        `Ang "${selectedProduct.name}" ay kasalukuyang nasa Listahan ng Bibilhin para sa restocking.\n\nTapusin ang pagbili sa "Listahan ng Bibilhin" para maibalik ito sa Marami pagkatapos mabili.`
-      );
+    if (selectedProduct.isInActiveShoppingList) {
       return;
     }
 
@@ -214,7 +127,6 @@ export default function CategoryProductsScreen({ route, navigation }: Props) {
       if (selectedProduct.stock_status !== newStatus) {
         await productService.updateStockStatus(productId, newStatus);
 
-        // When transitioning to 'low' or 'out', show custom prompt
         if (newStatus === 'low' || newStatus === 'out') {
           await loadData();
           setAddToListPrompt({ visible: true, productId, productName });
@@ -223,18 +135,19 @@ export default function CategoryProductsScreen({ route, navigation }: Props) {
       }
       await loadData();
     } catch (err: any) {
-      Alert.alert('Error', err.message || 'Hindi ma-update ang status.');
+      Alert.alert('Cannot Update Status', err.message || 'Could not update stock status.');
+      await loadData();
     }
   };
 
   const handleAddToListConfirm = async () => {
-    const { productId, productName } = addToListPrompt;
+    const { productId } = addToListPrompt;
     setAddToListPrompt({ visible: false, productId: '', productName: '' });
     try {
       await shoppingListService.addProductToShoppingList(productId);
       await loadData();
     } catch (err: any) {
-      Alert.alert('Error', err.message || 'Hindi naidagdag sa listahan.');
+      Alert.alert('Error', err.message || 'Could not add item to the shopping list.');
     }
   };
 
@@ -243,22 +156,35 @@ export default function CategoryProductsScreen({ route, navigation }: Props) {
   };
 
   const handleAddProduct = () => {
-    navigation.navigate('AddProduct', { categoryId, categoryName });
+    navigation.navigate('AddProduct', { categoryId, categoryName: resolvedCategoryName });
   };
 
-  const handleActionPress = (product: ProductUI) => {
+  const handleActionPress = (product: ManagedProductItem) => {
     setSelectedProduct(product);
     setActionModalVisible(true);
   };
 
-  const handleDeleteProduct = (product: ProductUI) => {
+  const handleEditProduct = (product: ManagedProductItem) => {
+    navigation.navigate('AddProduct', {
+      categoryId,
+      categoryName: resolvedCategoryName,
+      editProductId: product.id,
+    });
+  };
+
+  const handleDeleteProduct = (product: ManagedProductItem) => {
+    if (product.isInActiveShoppingList) {
+      Alert.alert('Cannot Delete Product', PRODUCT_IN_SHOPPING_LIST_DELETE_ERROR);
+      return;
+    }
+
     Alert.alert(
-      'Kumpirmahin',
-      `Sigurado ka bang gusto mong burahin ang panindang "${product.name}"?`,
+      'Confirm Delete',
+      `Are you sure you want to delete "${product.name}"?`,
       [
-        { text: 'Kanselahin', style: 'cancel' },
+        { text: 'Cancel', style: 'cancel' },
         {
-          text: 'Burahin',
+          text: 'Delete',
           style: 'destructive',
           onPress: async () => {
             try {
@@ -266,8 +192,8 @@ export default function CategoryProductsScreen({ route, navigation }: Props) {
               await productService.deleteProduct(product.id);
               await loadData();
             } catch (err: any) {
-              Alert.alert('Error', err.message || 'Hindi nabura ang paninda.');
-              setLoading(false);
+              Alert.alert('Cannot Delete Product', err.message || 'Could not delete product.');
+              await loadData();
             }
           },
         },
@@ -282,15 +208,14 @@ export default function CategoryProductsScreen({ route, navigation }: Props) {
       {/* 1. Header Bar */}
       <HeaderBar onBack={() => navigation.goBack()} showProfile={false} />
 
-      {/* 2. Category Header & Actions */}
+      {/* 2. Category Header */}
       <View style={styles.categoryHeader}>
         <View style={styles.categoryHeaderLeft}>
           <View style={styles.categoryTitleContainer}>
-            <Text style={styles.categoryTitle}>{categoryName || 'Category'}</Text>
-            <Text style={styles.categorySubtitle}>I-manage ang mga paninda sa kategoryang ito</Text>
+            <Text style={styles.categoryTitle}>{resolvedCategoryName}</Text>
+            <Text style={styles.categorySubtitle}>Manage items in this category</Text>
           </View>
         </View>
-
         <View style={styles.categoryHeaderRight} />
       </View>
 
@@ -300,7 +225,7 @@ export default function CategoryProductsScreen({ route, navigation }: Props) {
           <Feather name="search" size={16} color={COLORS.textMuted} style={styles.searchIcon} />
           <TextInput
             style={styles.searchInput}
-            placeholder="Maghanap ng paninda..."
+            placeholder="Search products..."
             placeholderTextColor={COLORS.textMuted}
             value={searchQuery}
             onChangeText={setSearchQuery}
@@ -308,14 +233,9 @@ export default function CategoryProductsScreen({ route, navigation }: Props) {
         </View>
       </View>
 
-      {/* 4. Filter Pills Bar */}
+      {/* 4. Non-clipping Filter Pills Bar */}
       <View style={styles.filterSection}>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.filterScrollContent}
-        >
-          {/* All */}
+        <View style={styles.filterWrapRow}>
           <TouchableOpacity
             style={[
               styles.filterPill,
@@ -329,8 +249,9 @@ export default function CategoryProductsScreen({ route, navigation }: Props) {
                 styles.filterPillText,
                 activeFilter === 'ALL' ? styles.filterPillTextActive : styles.filterPillTextInactive,
               ]}
+              numberOfLines={1}
             >
-              Lahat
+              All
             </Text>
             <View
               style={[
@@ -349,11 +270,10 @@ export default function CategoryProductsScreen({ route, navigation }: Props) {
             </View>
           </TouchableOpacity>
 
-          {/* Low Stock */}
           <TouchableOpacity
             style={[
               styles.filterPill,
-              activeFilter === 'LOW' ? styles.filterPillActive : styles.filterPillInactive,
+              activeFilter === 'LOW' ? styles.filterPillLowActive : styles.filterPillInactive,
             ]}
             onPress={() => setActiveFilter('LOW')}
             activeOpacity={0.8}
@@ -363,8 +283,9 @@ export default function CategoryProductsScreen({ route, navigation }: Props) {
                 styles.filterPillText,
                 activeFilter === 'LOW' ? styles.filterPillTextActive : styles.filterPillTextInactive,
               ]}
+              numberOfLines={1}
             >
-              Kaunti
+              Low Stock
             </Text>
             <View
               style={[
@@ -383,11 +304,10 @@ export default function CategoryProductsScreen({ route, navigation }: Props) {
             </View>
           </TouchableOpacity>
 
-          {/* Out of Stock */}
           <TouchableOpacity
             style={[
               styles.filterPill,
-              activeFilter === 'OUT' ? styles.filterPillActive : styles.filterPillInactive,
+              activeFilter === 'OUT' ? styles.filterPillOutActive : styles.filterPillInactive,
             ]}
             onPress={() => setActiveFilter('OUT')}
             activeOpacity={0.8}
@@ -397,8 +317,9 @@ export default function CategoryProductsScreen({ route, navigation }: Props) {
                 styles.filterPillText,
                 activeFilter === 'OUT' ? styles.filterPillTextActive : styles.filterPillTextInactive,
               ]}
+              numberOfLines={1}
             >
-              Ubos
+              Out of Stock
             </Text>
             <View
               style={[
@@ -416,7 +337,7 @@ export default function CategoryProductsScreen({ route, navigation }: Props) {
               </Text>
             </View>
           </TouchableOpacity>
-        </ScrollView>
+        </View>
       </View>
 
       {/* 5. Product List */}
@@ -429,232 +350,105 @@ export default function CategoryProductsScreen({ route, navigation }: Props) {
           data={filteredProducts}
           keyExtractor={(item) => item.id}
           renderItem={({ item }) => (
-            <ProductCard 
-              product={item} 
-              onPress={handleProductPress} 
+            <ProductCard
+              product={item}
+              onPress={handleProductPress}
               onActionPress={handleActionPress}
-              onDelete={handleDeleteProduct} 
             />
           )}
           contentContainerStyle={[styles.listContent, { paddingBottom: barHeight + 36 }]}
           showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
           ListEmptyComponent={
-            <View style={styles.emptyContainer}>
-              <Text style={styles.emptyText}>Walang nahanap na paninda sa filter na ito.</Text>
+            <View style={styles.emptyCard}>
+              {searchQuery.trim() ? (
+                <>
+                  <View style={styles.emptyIconCircleNeutral}>
+                    <MaterialCommunityIcons name="magnify" size={26} color={COLORS.textMuted} />
+                  </View>
+                  <Text style={styles.emptyTitle}>No matching products</Text>
+                  <Text style={styles.emptyText}>Try a different product name.</Text>
+                </>
+              ) : activeFilter === 'LOW' ? (
+                <>
+                  <View style={styles.emptyIconCircleSuccess}>
+                    <MaterialCommunityIcons
+                      name="check-circle-outline"
+                      size={28}
+                      color={COLORS.success}
+                    />
+                  </View>
+                  <Text style={styles.emptyTitle}>No low stock products</Text>
+                  <Text style={styles.emptyText}>
+                    None of the items in this category are running low right now.
+                  </Text>
+                </>
+              ) : activeFilter === 'OUT' ? (
+                <>
+                  <View style={styles.emptyIconCircleSuccess}>
+                    <MaterialCommunityIcons
+                      name="check-circle-outline"
+                      size={28}
+                      color={COLORS.success}
+                    />
+                  </View>
+                  <Text style={styles.emptyTitle}>No out of stock products</Text>
+                  <Text style={styles.emptyText}>
+                    None of the items in this category are currently out of stock.
+                  </Text>
+                </>
+              ) : (
+                <>
+                  <View style={styles.emptyIconCircleNeutral}>
+                    <MaterialCommunityIcons
+                      name="package-variant-closed"
+                      size={26}
+                      color={COLORS.textMuted}
+                    />
+                  </View>
+                  <Text style={styles.emptyTitle}>No products yet</Text>
+                  <Text style={styles.emptyText}>
+                    Tap Add Product to add items to this category.
+                  </Text>
+                </>
+              )}
             </View>
           }
         />
       )}
 
       {/* 6. Floating Action Button */}
-      <TouchableOpacity
-        style={[styles.fab, { bottom: barHeight + 16 }]}
-        activeOpacity={0.85}
-        onPress={handleAddProduct}
-      >
-        <Ionicons name="add" size={22} color="#FFFFFF" />
-        <Text style={styles.fabText}>Magdagdag ng Paninda</Text>
-      </TouchableOpacity>
-
-      {/* 7. Mock Bottom Navigation Bar */}
-      <View style={[styles.bottomTabBar, { height: barHeight, paddingBottom: bottomPadding }]}>
-        {/* Home */}
+      {!isKeyboardVisible && (
         <TouchableOpacity
-          style={styles.tabButton}
-          activeOpacity={0.8}
-          onPress={() => navigation.navigate('Dashboard')}
+          style={[styles.fab, { bottom: barHeight + 16 }]}
+          activeOpacity={0.85}
+          onPress={handleAddProduct}
         >
-          <MaterialCommunityIcons name="storefront-outline" size={22} color={COLORS.textMuted} />
-          <Text style={styles.inactiveTabText}>Home</Text>
+          <Ionicons name="add" size={22} color="#FFFFFF" />
+          <Text style={styles.fabText}>Add Product</Text>
         </TouchableOpacity>
+      )}
 
-        {/* Inventory (active) */}
-        <TouchableOpacity
-          style={styles.tabButton}
-          activeOpacity={0.8}
-          onPress={() => navigation.navigate('Inventory')}
-        >
-          <View style={styles.activeTabOutline}>
-            <MaterialCommunityIcons name="archive" size={22} color={COLORS.primary} />
-          </View>
-          <Text style={styles.activeTabText}>Paninda</Text>
-        </TouchableOpacity>
+      {/* 7. Bottom Navigation Bar */}
+      <BottomTabBar activeTab="Inventory" navigation={navigation} />
 
-        {/* List */}
-        <TouchableOpacity
-          style={styles.tabButton}
-          activeOpacity={0.8}
-          onPress={() => navigation.navigate('ShoppingList')}
-        >
-          <MaterialCommunityIcons name="format-list-bulleted" size={22} color={COLORS.textMuted} />
-          <Text style={styles.inactiveTabText}>Listahan</Text>
-        </TouchableOpacity>
-
-        {/* Ledger */}
-        <TouchableOpacity
-          style={styles.tabButton}
-          activeOpacity={0.8}
-          onPress={() => navigation.navigate('Ledger')}
-        >
-          <Feather name="book-open" size={22} color={COLORS.textMuted} />
-          <Text style={styles.inactiveTabText}>Utang</Text>
-        </TouchableOpacity>
-
-        {/* Reports */}
-        <TouchableOpacity
-          style={styles.tabButton}
-          activeOpacity={0.8}
-          onPress={() => navigation.navigate('Reports')}
-        >
-          <Ionicons name="bar-chart-outline" size={22} color={COLORS.textMuted} />
-          <Text style={styles.inactiveTabText}>Buod</Text>
-        </TouchableOpacity>
-      </View>
-
-      {/* Stock Status Selection Modal */}
-      <Modal
-        animationType="fade"
-        transparent={true}
-        visible={statusModalVisible}
-        onRequestClose={() => setStatusModalVisible(false)}
-      >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>Baguhin ang Stock Status</Text>
-            <Text style={styles.modalSubTitle}>{selectedProduct?.name}</Text>
-
-            {selectedProduct?.isRestockingLocked && (
-              <View style={styles.lockedNoticeBox}>
-                <Text style={styles.lockedNoticeText}>
-                  Nasa restocking workflow ang panindang ito. Tapusin ang pagbili sa Listahan para maibalik sa Marami.
-                </Text>
-              </View>
-            )}
-            
-            <View style={styles.statusOptionsContainer}>
-              {/* Marami */}
-              <TouchableOpacity
-                style={[
-                  styles.statusOptionBtn,
-                  selectedProduct?.isRestockingLocked
-                    ? styles.statusOptionBtnLocked
-                    : { backgroundColor: '#E2F7E6', borderColor: '#2D8A4E' }
-                ]}
-                onPress={() => handleStatusChange('high')}
-                activeOpacity={selectedProduct?.isRestockingLocked ? 1 : 0.8}
-              >
-                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }}>
-                  <View style={[styles.statusDot, { backgroundColor: selectedProduct?.isRestockingLocked ? '#8C827A' : '#15803D', marginRight: 8 }]} />
-                  <Text style={[styles.statusOptionText, { color: selectedProduct?.isRestockingLocked ? '#8C827A' : '#2D8A4E' }]}>
-                    Marami (Plentiful)
-                  </Text>
-                </View>
-              </TouchableOpacity>
-
-              {/* Kaunti */}
-              <TouchableOpacity
-                style={[styles.statusOptionBtn, { backgroundColor: '#FDF0DC', borderColor: '#C87619' }]}
-                onPress={() => handleStatusChange('low')}
-              >
-                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }}>
-                  <View style={[styles.statusDot, { backgroundColor: '#F59E0B', marginRight: 8 }]} />
-                  <Text style={[styles.statusOptionText, { color: '#C87619' }]}>Kaunti (Low Stock)</Text>
-                </View>
-              </TouchableOpacity>
-
-              {/* Ubos */}
-              <TouchableOpacity
-                style={[styles.statusOptionBtn, { backgroundColor: '#FCE4E4', borderColor: '#D32F2F' }]}
-                onPress={() => handleStatusChange('out')}
-              >
-                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }}>
-                  <View style={[styles.statusDot, { backgroundColor: '#DC2626', marginRight: 8 }]} />
-                  <Text style={[styles.statusOptionText, { color: '#D32F2F' }]}>Ubos (Out of Stock)</Text>
-                </View>
-              </TouchableOpacity>
-            </View>
-
-            <TouchableOpacity
-              style={styles.modalCancelBtn}
-              onPress={() => setStatusModalVisible(false)}
-            >
-              <Text style={styles.modalCancelBtnText}>Isara</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
-
-      {/* Product Action Menu Modal */}
-      <Modal
-        animationType="fade"
-        transparent={true}
-        visible={actionModalVisible}
-        onRequestClose={() => setActionModalVisible(false)}
-      >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <Text style={[styles.modalTitle, { textAlign: 'center' }]}>I-manage ang Paninda</Text>
-            <Text style={[styles.modalSubTitle, { textAlign: 'center' }]}>{selectedProduct?.name}</Text>
-            
-            <View style={styles.statusOptionsContainer}>
-              <TouchableOpacity
-                style={[styles.statusOptionBtn, { backgroundColor: '#FCE4E4', borderColor: '#D32F2F' }]}
-                onPress={() => {
-                  setActionModalVisible(false);
-                  if (selectedProduct) handleDeleteProduct(selectedProduct);
-                }}
-              >
-                <Feather name="trash-2" size={16} color="#D32F2F" style={{ marginRight: 8 }} />
-                <Text style={[styles.statusOptionText, { color: '#D32F2F' }]}>Tanggalin</Text>
-              </TouchableOpacity>
-            </View>
-
-            <TouchableOpacity
-              style={styles.modalCancelBtn}
-              onPress={() => setActionModalVisible(false)}
-            >
-              <Text style={styles.modalCancelBtnText}>Kanselahin</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
-      {/* Idagdag sa Listahan? Confirmation Modal */}
-      <Modal
-        animationType="fade"
-        transparent={true}
-        visible={addToListPrompt.visible}
-        onRequestClose={handleAddToListDismiss}
-      >
-        <View style={styles.modalOverlay}>
-          <View style={styles.confirmModalContent}>
-            <Text style={styles.confirmModalTitle}>Idagdag sa Listahan?</Text>
-            <Text style={styles.confirmModalMessage}>
-              Gusto mo bang idagdag ang "{addToListPrompt.productName}" sa listahan ng mga bibilhin?
-            </Text>
-            <View style={styles.confirmModalActions}>
-              <TouchableOpacity
-                style={styles.confirmBtnCancel}
-                activeOpacity={0.8}
-                onPress={handleAddToListDismiss}
-              >
-                <Text style={styles.confirmBtnCancelText}>Hindi Muna</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.confirmBtnAdd}
-                activeOpacity={0.8}
-                onPress={handleAddToListConfirm}
-              >
-                <Text style={styles.confirmBtnAddText}>Idagdag</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </Modal>
+      {/* 8. Shared Product Management Modals */}
+      <ProductManagementModals
+        selectedProduct={selectedProduct}
+        statusModalVisible={statusModalVisible}
+        actionModalVisible={actionModalVisible}
+        addToListPrompt={addToListPrompt}
+        onCloseStatusModal={() => setStatusModalVisible(false)}
+        onCloseActionModal={() => setActionModalVisible(false)}
+        onSelectStatus={handleStatusChange}
+        onEditProduct={handleEditProduct}
+        onDeleteProduct={handleDeleteProduct}
+        onConfirmAddToList={handleAddToListConfirm}
+        onDismissAddToList={handleAddToListDismiss}
+      />
     </SafeAreaView>
   );
 }
-
-// ─── Styles ───────────────────────────────────────────────────────────────────
 
 const styles = StyleSheet.create({
   safeArea: {
@@ -714,21 +508,30 @@ const styles = StyleSheet.create({
     padding: 0,
   },
   filterSection: {
-    paddingVertical: SPACING.md,
-  },
-  filterScrollContent: {
     paddingHorizontal: SPACING.lg,
+    paddingVertical: SPACING.sm,
+  },
+  filterWrapRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: SPACING.sm,
   },
   filterPill: {
     flexDirection: 'row',
     alignItems: 'center',
     borderRadius: ROUNDS.full,
-    paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.sm,
+    paddingHorizontal: 13,
+    paddingVertical: 8,
+    minHeight: 38,
   },
   filterPillActive: {
     backgroundColor: COLORS.primary,
+  },
+  filterPillLowActive: {
+    backgroundColor: '#B45309',
+  },
+  filterPillOutActive: {
+    backgroundColor: '#C62828',
   },
   filterPillInactive: {
     backgroundColor: '#EFECE9',
@@ -750,13 +553,13 @@ const styles = StyleSheet.create({
     marginLeft: SPACING.xs,
   },
   pillBadgeActive: {
-    backgroundColor: 'rgba(255, 255, 255, 0.2)',
+    backgroundColor: 'rgba(255, 255, 255, 0.22)',
   },
   pillBadgeInactive: {
     backgroundColor: '#D1CAC2',
   },
   pillBadgeText: {
-    fontSize: 10,
+    fontSize: 11,
     fontWeight: 'bold',
   },
   pillBadgeTextActive: {
@@ -770,78 +573,46 @@ const styles = StyleSheet.create({
     paddingBottom: 100,
     gap: SPACING.sm,
   },
-  productCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  emptyCard: {
     backgroundColor: COLORS.surface,
     borderRadius: ROUNDS.md,
-    padding: SPACING.sm,
     borderWidth: 1,
     borderColor: COLORS.border,
+    paddingVertical: SPACING.lg,
+    paddingHorizontal: SPACING.md,
+    alignItems: 'center',
+    marginTop: SPACING.xs,
   },
-  productCardLocked: {
-    borderColor: '#F0D5C9',
-    backgroundColor: '#FFFCFA',
-  },
-  productIconBadge: {
+  emptyIconCircleSuccess: {
     width: 48,
     height: 48,
-    borderRadius: 8,
-    backgroundColor: '#FAF5EE',
+    borderRadius: 24,
+    backgroundColor: '#E2F7E6',
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: SPACING.md,
+    marginBottom: SPACING.sm,
   },
-  productIconBadgeLocked: {
-    backgroundColor: '#FCEAE3',
-  },
-  productDetails: {
-    flex: 1,
+  emptyIconCircleNeutral: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: '#F3EFEA',
+    alignItems: 'center',
     justifyContent: 'center',
-    marginRight: SPACING.sm,
+    marginBottom: SPACING.sm,
   },
-  productName: {
-    fontSize: 15,
+  emptyTitle: {
+    fontSize: 16,
     fontWeight: '700',
     color: COLORS.text,
-    marginBottom: 2,
-  },
-  statusDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-  },
-  lockedSubtext: {
-    fontSize: 10,
-    fontWeight: '600',
-    color: COLORS.primary,
-    flexShrink: 1,
-  },
-  productRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.xs,
-    flexShrink: 0,
-  },
-  statusPill: {
-    borderRadius: ROUNDS.full,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: 4,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  statusPillText: {
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  emptyContainer: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: SPACING.xl,
+    textAlign: 'center',
+    marginBottom: 4,
   },
   emptyText: {
     fontSize: 13,
     color: COLORS.textMuted,
+    textAlign: 'center',
+    lineHeight: 19,
   },
   fab: {
     position: 'absolute',
@@ -898,137 +669,5 @@ const styles = StyleSheet.create({
     fontWeight: '500',
     color: COLORS.textMuted,
     marginTop: 2,
-  },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.5)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: SPACING.lg,
-  },
-  modalContent: {
-    backgroundColor: COLORS.surface,
-    borderRadius: ROUNDS.md,
-    padding: SPACING.lg,
-    width: '100%',
-    maxWidth: 320,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  modalTitle: {
-    fontSize: 16,
-    fontWeight: 'bold',
-    color: COLORS.text,
-    marginBottom: SPACING.xs,
-    textAlign: 'center',
-  },
-  modalSubTitle: {
-    fontSize: 14,
-    color: COLORS.textMuted,
-    marginBottom: SPACING.md,
-    textAlign: 'center',
-  },
-  lockedNoticeBox: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#FCEAE3',
-    padding: SPACING.sm,
-    borderRadius: ROUNDS.sm,
-    marginBottom: SPACING.md,
-    borderWidth: 1,
-    borderColor: '#F0D5C9',
-  },
-  lockedNoticeText: {
-    fontSize: 11,
-    color: COLORS.primary,
-    lineHeight: 15,
-    fontWeight: '600',
-    textAlign: 'center',
-  },
-  statusOptionsContainer: {
-    gap: SPACING.sm,
-    marginBottom: SPACING.md,
-  },
-  statusOptionBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-    borderRadius: ROUNDS.md,
-    borderWidth: 1,
-  },
-  statusOptionBtnLocked: {
-    backgroundColor: '#EFECE9',
-    borderColor: '#D1CAC2',
-    opacity: 0.65,
-  },
-  statusOptionText: {
-    fontSize: 14,
-    fontWeight: 'bold',
-  },
-  modalCancelBtn: {
-    alignItems: 'center',
-    paddingVertical: 10,
-    marginTop: SPACING.xs,
-  },
-  modalCancelBtnText: {
-    color: COLORS.textMuted,
-    fontSize: 13,
-    fontWeight: 'bold',
-  },
-
-  // ── Idagdag sa Listahan? Confirm Modal ──
-  confirmModalContent: {
-    backgroundColor: COLORS.surface,
-    borderRadius: 20,
-    padding: SPACING.lg,
-    width: '100%',
-    maxWidth: 340,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  confirmModalTitle: {
-    fontSize: 20,
-    fontWeight: 'bold',
-    color: COLORS.text,
-    marginBottom: 10,
-  },
-  confirmModalMessage: {
-    fontSize: 16,
-    color: COLORS.textMuted,
-    lineHeight: 24,
-    marginBottom: SPACING.lg,
-  },
-  confirmModalActions: {
-    flexDirection: 'row',
-    gap: SPACING.sm,
-  },
-  confirmBtnCancel: {
-    flex: 1,
-    paddingVertical: 14,
-    borderRadius: ROUNDS.full,
-    borderWidth: 1.5,
-    borderColor: COLORS.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  confirmBtnCancelText: {
-    fontSize: 15,
-    fontWeight: 'bold',
-    color: COLORS.text,
-  },
-  confirmBtnAdd: {
-    flex: 1,
-    paddingVertical: 14,
-    borderRadius: ROUNDS.full,
-    backgroundColor: COLORS.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  confirmBtnAddText: {
-    fontSize: 15,
-    fontWeight: 'bold',
-    color: '#FFFFFF',
   },
 });

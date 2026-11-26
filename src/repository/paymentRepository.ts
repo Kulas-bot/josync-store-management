@@ -30,10 +30,28 @@ export const paymentRepository = {
     return result;
   },
 
+  async getPaymentByIdIncludingCancelled(id: string): Promise<Payment | null> {
+    const db = getDatabase();
+    const result = await db.getFirstAsync<Payment>(
+      `SELECT * FROM payments WHERE id = ?;`,
+      [id]
+    );
+    return result;
+  },
+
   async getPaymentsByBorrower(borrowerId: string): Promise<Payment[]> {
     const db = getDatabase();
     const results = await db.getAllAsync<Payment>(
-      `SELECT * FROM payments WHERE borrower_id = ? AND deleted_at IS NULL ORDER BY payment_date DESC;`,
+      `SELECT * FROM payments WHERE borrower_id = ? AND deleted_at IS NULL ORDER BY payment_date DESC, created_at DESC;`,
+      [borrowerId]
+    );
+    return results;
+  },
+
+  async getAllPaymentsByBorrowerIncludingCancelled(borrowerId: string): Promise<Payment[]> {
+    const db = getDatabase();
+    const results = await db.getAllAsync<Payment>(
+      `SELECT * FROM payments WHERE borrower_id = ? ORDER BY payment_date DESC, created_at DESC;`,
       [borrowerId]
     );
     return results;
@@ -42,44 +60,23 @@ export const paymentRepository = {
   async getAllPayments(): Promise<Payment[]> {
     const db = getDatabase();
     const results = await db.getAllAsync<Payment>(
-      `SELECT * FROM payments WHERE deleted_at IS NULL ORDER BY payment_date DESC;`
+      `SELECT * FROM payments WHERE deleted_at IS NULL ORDER BY payment_date DESC, created_at DESC;`
     );
     return results;
   },
 
-  async updatePayment(id: string, updates: Partial<Pick<Payment, 'amount' | 'payment_date' | 'notes'>>): Promise<void> {
-    const db = getDatabase();
-    const now = new Date().toISOString();
-
-    const existing = await this.getPaymentById(id);
-    if (!existing) {
-      throw new Error(`Failed to update payment: Payment not found or already deleted.`);
-    }
-
-    const amount = updates.amount ?? existing.amount;
-    const paymentDate = updates.payment_date ?? existing.payment_date;
-    const notes = updates.notes !== undefined ? updates.notes : existing.notes;
-
-    const result = await db.runAsync(
-      `UPDATE payments SET amount = ?, payment_date = ?, notes = ?, updated_at = ?
-       WHERE id = ? AND deleted_at IS NULL;`,
-      [amount, paymentDate, notes, now, id]
-    );
-
-    if (result.changes === 0) {
-      throw new Error(`Failed to update payment: Payment not found or already deleted.`);
-    }
+  async updatePayment(
+    _id: string,
+    _updates: Partial<Pick<Payment, 'amount' | 'payment_date' | 'notes'>>
+  ): Promise<void> {
+    throw new Error('Finalized payment transactions are read-only and cannot be edited.');
   },
 
-  async deletePayment(id: string): Promise<void> {
-    const db = getDatabase();
-    const now = new Date().toISOString();
-    const result = await db.runAsync(
-      `UPDATE payments SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL;`,
-      [now, now, id]
-    );
-    if (result.changes === 0) {
-      throw new Error(`Failed to delete payment: Payment not found or already deleted.`);
-    }
+  async cancelPayment(_id: string, _cancellationReason?: string | null): Promise<void> {
+    throw new Error('Finalized payment transactions are immutable and cannot be cancelled.');
+  },
+
+  async deletePayment(_id: string): Promise<void> {
+    throw new Error('Finalized payment transactions are immutable and cannot be deleted.');
   }
 };

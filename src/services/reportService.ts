@@ -6,6 +6,7 @@ import { categoryService } from './categoryService';
 import { borrowedItemRepository } from '../repository/borrowedItemRepository';
 import { paymentRepository } from '../repository/paymentRepository';
 import { DailySale, Product, ShoppingList } from '../types/db';
+import { toPHDateString, tryToPHDateString } from '../utils/date';
 
 export interface SalesReport {
   totalSales: number;
@@ -128,22 +129,24 @@ export const reportService = {
       }
     }
 
-    // Get total borrowed and paid in range
+    // Get total borrowed and paid in range (using Philippine local calendar dates)
+    const normalizedStart = toPHDateString(startDate);
+    const normalizedEnd = toPHDateString(endDate);
     const allBorrowedItems = await borrowedItemRepository.getAllBorrowedItems();
     const allPayments = await paymentRepository.getAllPayments();
 
     let totalBorrowedInRange = 0;
     for (const b of allBorrowedItems) {
-      const bDate = b.borrowed_at.split('T')[0];
-      if (bDate >= startDate && bDate <= endDate) {
+      const bDate = tryToPHDateString(b.borrowed_at);
+      if (bDate && bDate >= normalizedStart && bDate <= normalizedEnd) {
         totalBorrowedInRange += b.amount;
       }
     }
 
     let totalPaymentsInRange = 0;
     for (const p of allPayments) {
-      const pDate = p.payment_date.split('T')[0];
-      if (pDate >= startDate && pDate <= endDate) {
+      const pDate = tryToPHDateString(p.payment_date);
+      if (pDate && pDate >= normalizedStart && pDate <= normalizedEnd) {
         totalPaymentsInRange += p.amount;
       }
     }

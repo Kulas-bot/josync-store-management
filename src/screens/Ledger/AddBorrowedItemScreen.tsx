@@ -3,7 +3,6 @@ import {
   StyleSheet,
   Text,
   View,
-  ScrollView,
   TouchableOpacity,
   TextInput,
   Platform,
@@ -11,6 +10,7 @@ import {
   Alert,
   Modal,
 } from 'react-native';
+import DateTimePicker from '@react-native-community/datetimepicker';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
@@ -21,14 +21,31 @@ import {
 } from '@expo/vector-icons';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import HeaderBar from '../../components/HeaderBar';
+import KeyboardAwareScrollView from '../../components/KeyboardAwareScrollView';
 import { useFocusEffect } from '@react-navigation/native';
 import { COLORS, SPACING, ROUNDS } from '../../theme';
 import { RootStackParamList } from '../../navigation/AppNavigator';
 import BottomTabBar from '../../components/BottomTabBar';
-import { borrowerService } from '../../services/borrowerService';
+import {
+  borrowerService,
+  BorrowerStatus,
+  BorrowerSummary,
+  getBorrowerStatusLabel,
+} from '../../services/borrowerService';
 import { categoryService } from '../../services/categoryService';
 import { productService } from '../../services/productService';
 import { Category, Product } from '../../types/db';
+import {
+  formatDisplayDate,
+  formatPickerDateToYMD,
+  getTodayPHDateString,
+  isFuturePHDate,
+  phDateStringToPickerDate,
+} from '../../utils/date';
+import {
+  parseWholePesoInput,
+  sanitizeMonetaryInput,
+} from '../../utils/money';
 
 // ─── Types & Configuration ───────────────────────────────────────────────────
 
@@ -50,16 +67,23 @@ export default function AddBorrowedItemScreen({ route, navigation }: Props) {
   const [quantity, setQuantity] = useState('1');
   const [unitPrice, setUnitPrice] = useState('');
   const [notes, setNotes] = useState('');
+  const [borrowDate, setBorrowDate] = useState<string>(() => getTodayPHDateString());
+  const [showDatePicker, setShowDatePicker] = useState(false);
+  const [borrowerSummary, setBorrowerSummary] = useState<BorrowerSummary | null>(null);
 
   // Dropdown dropdown states (simulation)
   const [showCatDropdown, setShowCatDropdown] = useState(false);
   const [showProductDropdown, setShowProductDropdown] = useState(false);
 
-  const loadCategories = async () => {
+  const loadScreenData = async () => {
     try {
-      const cats = await categoryService.getAllCategories();
+      const [cats, summary] = await Promise.all([
+        categoryService.getAllCategories(),
+        borrowerService.getBorrowerSummary(borrowerId),
+      ]);
+      setBorrowerSummary(summary);
       setCategories(cats);
-      if (cats.length > 0) {
+      if (cats.length > 0 && !selectedCategory) {
         handleCategorySelect(cats[0]);
       }
     } catch (err) {
@@ -69,8 +93,8 @@ export default function AddBorrowedItemScreen({ route, navigation }: Props) {
 
   useFocusEffect(
     React.useCallback(() => {
-      loadCategories();
-    }, [])
+      loadScreenData();
+    }, [borrowerId])
   );
 
   const handleCategorySelect = async (category: Category) => {
@@ -117,30 +141,50 @@ export default function AddBorrowedItemScreen({ route, navigation }: Props) {
   const [confirmDetails, setConfirmDetails] = useState<BorrowConfirmDetails | null>(null);
 
   const handleSave = async () => {
+    if (borrowerSummary?.borrower.deleted_at) {
+      Alert.alert(
+        'Archived Borrower',
+        'This borrower is archived. Restore the borrower before adding debt.'
+      );
+      return;
+    }
+
     let finalAmount = 0;
     let parsedQuantity = 1;
+    let parsedUnitPriceValue: number | undefined;
 
     if (borrowType === 'PRODUCT') {
+      if (!selectedProduct) {
+        Alert.alert('Error', 'Please select a product.');
+        return;
+      }
+
       parsedQuantity = parseInt(quantity, 10);
-      const parsedUnitPrice = parseFloat(unitPrice);
-
-      if (isNaN(parsedQuantity) || parsedQuantity < 1) {
-        Alert.alert('Error', 'Dami must be a positive whole number starting from 1.');
-        return;
-      }
-      if (isNaN(parsedUnitPrice) || parsedUnitPrice <= 0) {
-        Alert.alert('Error', 'Please enter a valid price greater than 0.');
+      if (isNaN(parsedQuantity) || !Number.isInteger(parsedQuantity) || parsedQuantity < 1) {
+        Alert.alert('Error', 'Quantity must be a whole number starting from 1.');
         return;
       }
 
-      finalAmount = parsedQuantity * parsedUnitPrice;
+      const unitPriceCheck = parseWholePesoInput(unitPrice, 'Price per item');
+      if (!unitPriceCheck.valid || unitPriceCheck.value === null) {
+        Alert.alert('Invalid Amount', unitPriceCheck.error || 'Please enter a valid whole peso price.');
+        return;
+      }
+
+      parsedUnitPriceValue = unitPriceCheck.value;
+      finalAmount = parsedQuantity * parsedUnitPriceValue;
     } else {
-      const parsedAmount = parseFloat(amount);
-      if (isNaN(parsedAmount) || parsedAmount <= 0) {
-        Alert.alert('Error', 'Please enter a valid amount greater than 0.');
+      const amountCheck = parseWholePesoInput(amount, 'Amount');
+      if (!amountCheck.valid || amountCheck.value === null) {
+        Alert.alert('Invalid Amount', amountCheck.error || 'Please enter a valid whole peso amount.');
         return;
       }
-      finalAmount = parsedAmount;
+      finalAmount = amountCheck.value;
+    }
+
+    if (isFuturePHDate(borrowDate)) {
+      Alert.alert('Invalid Date', 'Borrowing date cannot be in the future.');
+      return;
     }
 
     setConfirmDetails({
@@ -148,10 +192,11 @@ export default function AddBorrowedItemScreen({ route, navigation }: Props) {
       itemType: borrowType === 'PRODUCT' ? 'product' : 'cash',
       amount: finalAmount,
       productId: borrowType === 'PRODUCT' ? selectedProduct?.id : undefined,
-      notes: notes || undefined,
+      notes: notes.trim() || undefined,
+      borrowedAt: borrowDate,
       quantity: borrowType === 'PRODUCT' ? parsedQuantity : undefined,
       itemName: borrowType === 'PRODUCT' ? selectedProduct?.name || '' : 'Cash',
-      unitPrice: borrowType === 'PRODUCT' ? parseFloat(unitPrice) : undefined,
+      unitPrice: parsedUnitPriceValue,
     });
     setConfirmModalVisible(true);
   };
@@ -171,13 +216,25 @@ export default function AddBorrowedItemScreen({ route, navigation }: Props) {
       );
       navigation.goBack();
     } catch (error: any) {
-      Alert.alert('Error', error.message || 'Hindi ma-save ang utang.');
+      Alert.alert('Error', error.message || 'Could not save debt record.');
     }
   };
 
   const handleCancel = () => {
     navigation.goBack();
   };
+
+  const currentStatus: BorrowerStatus = borrowerSummary?.status ?? 'NEW';
+  const currentStatusLabel = getBorrowerStatusLabel(currentStatus);
+  const statusDotColor =
+    currentStatus === 'PAID'
+      ? '#4ADE80'
+      : currentStatus === 'NEW'
+      ? '#93C5FD'
+      : currentStatus === 'UNPAID'
+      ? '#FCA5A5'
+      : '#F59E0B';
+  const formattedBorrowDate = formatDisplayDate(borrowDate, 'long');
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
@@ -186,17 +243,15 @@ export default function AddBorrowedItemScreen({ route, navigation }: Props) {
       {/* 1. Header Bar */}
       <HeaderBar onBack={() => navigation.goBack()} />
 
-      <ScrollView
+      <KeyboardAwareScrollView
         style={styles.scrollView}
         contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
       >
         {/* Subheader */}
         <View style={styles.subheader}>
           <View style={styles.subheaderTextContainer}>
-            <Text style={styles.subheaderTitle}>Magdagdag ng Hiniram</Text>
-            <Text style={styles.subheaderSubtitle}>I-update ang talaan ng utang</Text>
+            <Text style={styles.subheaderTitle}>Add Debt</Text>
+            <Text style={styles.subheaderSubtitle}>Update customer ledger</Text>
           </View>
         </View>
 
@@ -207,15 +262,21 @@ export default function AddBorrowedItemScreen({ route, navigation }: Props) {
               <Ionicons name="person-outline" size={22} color="#FFFFFF" />
             </View>
             <View>
-              <Text style={styles.borrowerName}>{borrowerName}</Text>
+              <Text style={styles.borrowerName}>
+                {borrowerSummary?.borrower.name || borrowerName}
+              </Text>
               <View style={styles.statusBadge}>
-                <View style={styles.statusDot} />
-                <Text style={styles.statusBadgeText}>Bahagyang Bayad</Text>
+                <View style={[styles.statusDot, { backgroundColor: statusDotColor }]} />
+                <Text style={styles.statusBadgeText}>{currentStatusLabel}</Text>
               </View>
             </View>
           </View>
 
           <View style={styles.summaryRight}>
+            <Text style={styles.balanceLabel}>Outstanding Balance</Text>
+            <Text style={styles.balanceValue}>
+              ₱{(borrowerSummary?.currentBalance ?? 0).toFixed(2)}
+            </Text>
           </View>
         </View>
 
@@ -243,7 +304,7 @@ export default function AddBorrowedItemScreen({ route, navigation }: Props) {
                 borrowType === 'PRODUCT' ? styles.typeTabTextActive : styles.typeTabTextInactive,
               ]}
             >
-              Paninda
+              Product
             </Text>
           </TouchableOpacity>
 
@@ -280,7 +341,7 @@ export default function AddBorrowedItemScreen({ route, navigation }: Props) {
             <View>
               {/* Product Category Dropdown */}
               <View style={styles.inputGroup}>
-                <Text style={styles.fieldLabel}>Kategorya ng Paninda</Text>
+                <Text style={styles.fieldLabel}>Product Category</Text>
                 <TouchableOpacity
                   style={styles.dropdownSelector}
                   activeOpacity={0.85}
@@ -289,7 +350,7 @@ export default function AddBorrowedItemScreen({ route, navigation }: Props) {
                     setShowProductDropdown(false);
                   }}
                 >
-                  <Text style={styles.dropdownText}>{selectedCategory ? selectedCategory.name : 'Pumili ng Kategorya'}</Text>
+                  <Text style={styles.dropdownText}>{selectedCategory ? selectedCategory.name : 'Select Category'}</Text>
                   <Feather
                     name={showCatDropdown ? 'chevron-up' : 'chevron-down'}
                     size={18}
@@ -314,7 +375,7 @@ export default function AddBorrowedItemScreen({ route, navigation }: Props) {
 
               {/* Product Dropdown */}
               <View style={styles.inputGroup}>
-                <Text style={styles.fieldLabel}>Paninda</Text>
+                <Text style={styles.fieldLabel}>Product</Text>
                 <TouchableOpacity
                   style={styles.dropdownSelector}
                   activeOpacity={0.85}
@@ -323,7 +384,7 @@ export default function AddBorrowedItemScreen({ route, navigation }: Props) {
                     setShowCatDropdown(false);
                   }}
                 >
-                  <Text style={styles.dropdownText}>{selectedProduct ? selectedProduct.name : 'Pumili ng Paninda'}</Text>
+                  <Text style={styles.dropdownText}>{selectedProduct ? selectedProduct.name : 'Select Product'}</Text>
                   <Feather
                     name={showProductDropdown ? 'chevron-up' : 'chevron-down'}
                     size={18}
@@ -354,7 +415,7 @@ export default function AddBorrowedItemScreen({ route, navigation }: Props) {
             <>
               {/* Quantity */}
               <View style={styles.inputGroup}>
-                <Text style={styles.fieldLabel}>Dami</Text>
+                <Text style={styles.fieldLabel}>Quantity</Text>
                 <View style={styles.quantityContainer}>
                   <TouchableOpacity
                     style={styles.quantityBtn}
@@ -388,63 +449,105 @@ export default function AddBorrowedItemScreen({ route, navigation }: Props) {
 
               {/* Unit Price */}
               <View style={styles.inputGroup}>
-                <Text style={styles.fieldLabel}>Presyo bawat isa</Text>
+                <Text style={styles.fieldLabel}>Price per Item (Whole Pesos)</Text>
                 <View style={styles.currencyInputRow}>
                   <Text style={styles.currencySymbol}>₱</Text>
                   <TextInput
                     style={styles.currencyInput}
-                    keyboardType="numeric"
-                    placeholder="0.00"
+                    keyboardType="number-pad"
+                    placeholder="0"
                     placeholderTextColor="#CCCCCC"
                     value={unitPrice}
                     onChangeText={(text) => {
-                      const formatted = text.replace(/[^0-9.]/g, '');
-                      setUnitPrice(formatted);
+                      setUnitPrice(sanitizeMonetaryInput(text));
                     }}
                   />
                 </View>
                 <View style={styles.divider} />
+                {unitPrice.includes('.') && (
+                  <Text style={{ color: '#D32F2F', fontSize: 12, marginTop: 4, fontWeight: '600' }}>
+                    Please enter a whole peso amount without decimals.
+                  </Text>
+                )}
               </View>
 
               {/* Calculated Total */}
               <View style={styles.inputGroup}>
-                <Text style={styles.fieldLabel}>Kabuuan</Text>
+                <Text style={styles.fieldLabel}>Total</Text>
                 <Text style={styles.totalValueText}>
-                  ₱{((parseInt(quantity, 10) || 0) * (parseFloat(unitPrice) || 0)).toFixed(2)}
+                  ₱{((parseInt(quantity, 10) || 0) * (parseWholePesoInput(unitPrice).value ?? 0)).toFixed(2)}
                 </Text>
               </View>
             </>
           ) : (
             /* Amount to Borrow Field */
             <View style={styles.inputGroup}>
-              <Text style={styles.fieldLabel}>Halaga ng Utang</Text>
+              <Text style={styles.fieldLabel}>Amount Borrowed (Whole Pesos)</Text>
               <View style={styles.currencyInputRow}>
                 <Text style={styles.currencySymbol}>₱</Text>
                 <TextInput
                   style={styles.currencyInput}
-                  keyboardType="numeric"
-                  placeholder="0.00"
+                  keyboardType="number-pad"
+                  placeholder="0"
                   placeholderTextColor="#CCCCCC"
                   value={amount}
                   onChangeText={(text) => {
-                    const formatted = text.replace(/[^0-9.]/g, '');
-                    setAmount(formatted);
+                    setAmount(sanitizeMonetaryInput(text));
                   }}
                 />
               </View>
               <View style={styles.divider} />
+              {amount.includes('.') && (
+                <Text style={{ color: '#D32F2F', fontSize: 12, marginTop: 4, fontWeight: '600' }}>
+                  Please enter a whole peso amount without decimals.
+                </Text>
+              )}
             </View>
+          )}
+
+          {/* Borrowing Date Selector (applies to both Product and Cash) */}
+          <View style={styles.inputGroup}>
+            <Text style={styles.fieldLabel}>Borrowing Date</Text>
+            <TouchableOpacity
+              style={styles.dateSelector}
+              activeOpacity={0.7}
+              onPress={() => setShowDatePicker(true)}
+            >
+              <Feather name="calendar" size={16} color={COLORS.textMuted} style={styles.dateIcon} />
+              <Text style={styles.dateInput}>{formattedBorrowDate}</Text>
+            </TouchableOpacity>
+          </View>
+
+          {showDatePicker && (
+            <DateTimePicker
+              value={phDateStringToPickerDate(borrowDate)}
+              mode="date"
+              display="default"
+              maximumDate={phDateStringToPickerDate(getTodayPHDateString())}
+              onChange={(event, selectedDate) => {
+                setShowDatePicker(Platform.OS === 'ios');
+                if (event.type === 'dismissed' || !selectedDate) {
+                  return;
+                }
+                const pickedYMD = formatPickerDateToYMD(selectedDate);
+                if (isFuturePHDate(pickedYMD)) {
+                  Alert.alert('Invalid Date', 'Future dates are not allowed.');
+                  return;
+                }
+                setBorrowDate(pickedYMD);
+              }}
+            />
           )}
 
           {/* Notes (Optional) Field */}
           <View style={styles.inputGroup}>
-            <Text style={styles.fieldLabel}>Mga Tala (Opsyonal)</Text>
+            <Text style={styles.fieldLabel}>Notes (Optional)</Text>
             <TextInput
               style={styles.notesInput}
               multiline
               numberOfLines={3}
               maxLength={150}
-              placeholder="Halimbawa: Hiniram noong hapon"
+              placeholder="e.g. Borrowed in the afternoon"
               placeholderTextColor={COLORS.textMuted}
               value={notes}
               onChangeText={setNotes}
@@ -465,7 +568,7 @@ export default function AddBorrowedItemScreen({ route, navigation }: Props) {
               color="#FFFFFF"
               style={styles.saveIcon}
             />
-            <Text style={styles.saveButtonText}>Idagdag sa Utang ng Customer</Text>
+            <Text style={styles.saveButtonText}>Add to Customer Debt</Text>
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -473,15 +576,15 @@ export default function AddBorrowedItemScreen({ route, navigation }: Props) {
             activeOpacity={0.85}
             onPress={handleCancel}
           >
-            <Text style={styles.cancelButtonText}>Kanselahin</Text>
+            <Text style={styles.cancelButtonText}>Cancel</Text>
           </TouchableOpacity>
         </View>
 
         {/* Spacer for bottom navigation */}
         <View style={{ height: 100 }} />
-      </ScrollView>
+      </KeyboardAwareScrollView>
 
-      {/* 6. Mock Bottom Navigation Bar */}
+      {/* 6. Bottom Navigation Bar */}
       <BottomTabBar activeTab="Ledger" navigation={navigation} />
 
       {/* Save Confirmation Modal */}
@@ -493,37 +596,80 @@ export default function AddBorrowedItemScreen({ route, navigation }: Props) {
       >
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>Itala ang hiniram?</Text>
-            
+            <Text style={styles.modalTitle}>Save debt record?</Text>
+            <Text style={styles.modalMessage}>
+              Please review the borrowing details before saving. Saved transactions cannot be edited or cancelled.
+            </Text>
+
             {confirmDetails?.itemType === 'product' ? (
               <View style={styles.modalInfoContainer}>
                 <View style={styles.modalInfoRow}>
-                  <Text style={styles.modalInfoLabel}>Paninda:</Text>
+                  <Text style={styles.modalInfoLabel}>Borrower:</Text>
+                  <Text style={styles.modalInfoValue}>
+                    {borrowerSummary?.borrower.name || borrowerName}
+                  </Text>
+                </View>
+                <View style={styles.modalInfoRow}>
+                  <Text style={styles.modalInfoLabel}>Transaction Type:</Text>
+                  <Text style={styles.modalInfoValue}>Product Borrowing</Text>
+                </View>
+                <View style={styles.modalInfoRow}>
+                  <Text style={styles.modalInfoLabel}>Product:</Text>
                   <Text style={styles.modalInfoValue}>{confirmDetails.itemName}</Text>
                 </View>
                 <View style={styles.modalInfoRow}>
-                  <Text style={styles.modalInfoLabel}>Dami:</Text>
+                  <Text style={styles.modalInfoLabel}>Quantity:</Text>
                   <Text style={styles.modalInfoValue}>{confirmDetails.quantity}</Text>
                 </View>
                 <View style={styles.modalInfoRow}>
-                  <Text style={styles.modalInfoLabel}>Presyo bawat isa:</Text>
+                  <Text style={styles.modalInfoLabel}>Price per Item:</Text>
                   <Text style={styles.modalInfoValue}>₱{confirmDetails.unitPrice?.toFixed(2)}</Text>
                 </View>
                 <View style={styles.modalInfoRow}>
-                  <Text style={styles.modalInfoLabel}>Kabuuan:</Text>
+                  <Text style={styles.modalInfoLabel}>Total Amount:</Text>
                   <Text style={styles.modalInfoValue}>₱{confirmDetails.amount.toFixed(2)}</Text>
                 </View>
+                <View style={styles.modalInfoRow}>
+                  <Text style={styles.modalInfoLabel}>Borrowing Date:</Text>
+                  <Text style={styles.modalInfoValue}>
+                    {formatDisplayDate(confirmDetails.borrowedAt, 'long')}
+                  </Text>
+                </View>
+                {confirmDetails.notes ? (
+                  <View style={styles.modalInfoRow}>
+                    <Text style={styles.modalInfoLabel}>Notes:</Text>
+                    <Text style={styles.modalInfoValue}>{confirmDetails.notes}</Text>
+                  </View>
+                ) : null}
               </View>
             ) : (
               <View style={styles.modalInfoContainer}>
                 <View style={styles.modalInfoRow}>
-                  <Text style={styles.modalInfoLabel}>Uri:</Text>
-                  <Text style={styles.modalInfoValue}>Cash</Text>
+                  <Text style={styles.modalInfoLabel}>Borrower:</Text>
+                  <Text style={styles.modalInfoValue}>
+                    {borrowerSummary?.borrower.name || borrowerName}
+                  </Text>
                 </View>
                 <View style={styles.modalInfoRow}>
-                  <Text style={styles.modalInfoLabel}>Halaga:</Text>
+                  <Text style={styles.modalInfoLabel}>Transaction Type:</Text>
+                  <Text style={styles.modalInfoValue}>Cash Borrowing</Text>
+                </View>
+                <View style={styles.modalInfoRow}>
+                  <Text style={styles.modalInfoLabel}>Amount:</Text>
                   <Text style={styles.modalInfoValue}>₱{confirmDetails?.amount.toFixed(2)}</Text>
                 </View>
+                <View style={styles.modalInfoRow}>
+                  <Text style={styles.modalInfoLabel}>Borrowing Date:</Text>
+                  <Text style={styles.modalInfoValue}>
+                    {formatDisplayDate(confirmDetails?.borrowedAt, 'long')}
+                  </Text>
+                </View>
+                {confirmDetails?.notes ? (
+                  <View style={styles.modalInfoRow}>
+                    <Text style={styles.modalInfoLabel}>Notes:</Text>
+                    <Text style={styles.modalInfoValue}>{confirmDetails.notes}</Text>
+                  </View>
+                ) : null}
               </View>
             )}
 
@@ -532,14 +678,14 @@ export default function AddBorrowedItemScreen({ route, navigation }: Props) {
                 style={[styles.modalBtn, styles.modalBtnPrimary]}
                 onPress={handleConfirmSave}
               >
-                <Text style={styles.modalBtnPrimaryText}>I-save</Text>
+                <Text style={styles.modalBtnPrimaryText}>Save</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
                 style={[styles.modalBtn, styles.modalBtnSecondary]}
                 onPress={() => setConfirmModalVisible(false)}
               >
-                <Text style={styles.modalBtnSecondaryText}>Kanselahin</Text>
+                <Text style={styles.modalBtnSecondaryText}>Cancel</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -779,6 +925,26 @@ const styles = StyleSheet.create({
     marginTop: SPACING.xs,
   },
 
+  // Date Picker Selector (matches RecordPaymentScreen)
+  dateSelector: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: COLORS.background,
+    borderColor: '#D1CAC2',
+    borderWidth: 1.5,
+    borderRadius: ROUNDS.md,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: Platform.OS === 'ios' ? 14 : 12,
+  },
+  dateIcon: {
+    marginRight: SPACING.sm,
+  },
+  dateInput: {
+    fontSize: 14,
+    color: COLORS.text,
+    fontWeight: '500',
+  },
+
   // Notes Field
   notesInput: {
     backgroundColor: COLORS.background,
@@ -867,6 +1033,12 @@ const styles = StyleSheet.create({
     marginBottom: SPACING.xs,
     textAlign: 'center',
   },
+  modalMessage: {
+    fontSize: 13,
+    color: COLORS.textMuted,
+    textAlign: 'center',
+    lineHeight: 18,
+  },
   modalActionsVertical: {
     gap: SPACING.sm,
   },
@@ -917,6 +1089,9 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: COLORS.text,
     fontWeight: '700',
+    flexShrink: 1,
+    textAlign: 'right',
+    marginLeft: SPACING.sm,
   },
   quantityContainer: {
     flexDirection: 'row',

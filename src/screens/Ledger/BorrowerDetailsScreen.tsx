@@ -19,10 +19,16 @@ import {
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useFocusEffect } from '@react-navigation/native';
 import HeaderBar from '../../components/HeaderBar';
+import FeatureIcon from '../../components/FeatureIcon';
 import { COLORS, SPACING, ROUNDS } from '../../theme';
 import { RootStackParamList } from '../../navigation/AppNavigator';
-import { borrowerService } from '../../services/borrowerService';
+import {
+  borrowerService,
+  BorrowerStatus,
+  getBorrowerStatusLabel,
+} from '../../services/borrowerService';
 import { Borrower, BorrowedItem, Payment } from '../../types/db';
+import { formatDisplayDate } from '../../utils/date';
 
 // ─── Types & Configuration ───────────────────────────────────────────────────
 
@@ -33,6 +39,9 @@ interface BorrowerDetailsState {
   borrowedItems: BorrowedItem[];
   payments: Payment[];
   currentBalance: number;
+  totalBorrowed: number;
+  totalPayments: number;
+  status: BorrowerStatus;
 }
 
 // ─── Main Screen ──────────────────────────────────────────────────────────────
@@ -45,7 +54,7 @@ export default function BorrowerDetailsScreen({ route, navigation }: Props) {
   const [restoreModalVisible, setRestoreModalVisible] = useState(false);
   const [actionsModalVisible, setActionsModalVisible] = useState(false);
   const [deleteModalVisible, setDeleteModalVisible] = useState(false);
-  
+
   const isArchived = !!details?.borrower.deleted_at;
 
   const activeBorrowerName = details?.borrower.name || borrowerName;
@@ -85,8 +94,8 @@ export default function BorrowerDetailsScreen({ route, navigation }: Props) {
     const balance = details?.currentBalance || 0;
     if (balance > 0) {
       Alert.alert(
-        'Hindi maaaring tanggalin ang borrower.',
-        `May natitirang balanse na ₱${balance.toFixed(2)}.`
+        'Cannot delete borrower.',
+        `Outstanding balance: ₱${balance.toFixed(2)}.`
       );
       return;
     }
@@ -99,7 +108,7 @@ export default function BorrowerDetailsScreen({ route, navigation }: Props) {
       await borrowerService.deleteBorrower(borrowerId);
       navigation.goBack();
     } catch (err: any) {
-      Alert.alert('Error', err.message || 'Hindi ma-delete ang borrower.');
+      Alert.alert('Error', err.message || 'Could not delete borrower.');
     }
   };
 
@@ -108,14 +117,24 @@ export default function BorrowerDetailsScreen({ route, navigation }: Props) {
     try {
       await borrowerService.restoreBorrower(borrowerId);
       Alert.alert(
-        'Na-restore',
-        `${details?.borrower.name || borrowerName} ay naibalik na sa aktibong listahan.`,
+        'Restored',
+        `${details?.borrower.name || borrowerName} has been restored to the active list.`,
         [{ text: 'OK', onPress: () => navigation.goBack() }]
       );
     } catch (err: any) {
-      Alert.alert('Error', err.message || 'Hindi ma-restore ang borrower.');
+      Alert.alert('Error', err.message || 'Could not restore borrower.');
     }
   };
+
+  const statusDotColor =
+    details?.status === 'PAID'
+      ? '#4ADE80'
+      : details?.status === 'NEW'
+      ? '#93C5FD'
+      : details?.status === 'UNPAID'
+      ? '#FCA5A5'
+      : '#F59E0B';
+  const hasOutstandingBalance = (details?.currentBalance ?? 0) > 0;
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
@@ -131,7 +150,7 @@ export default function BorrowerDetailsScreen({ route, navigation }: Props) {
       >
         {/* Subheader */}
         <View style={[styles.subheader, { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }]}>
-          <Text style={styles.subheaderTitle}>Detalye ng Nangutang</Text>
+          <Text style={styles.subheaderTitle}>Borrower Details</Text>
           <TouchableOpacity
             onPress={() => setActionsModalVisible(true)}
             hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
@@ -150,21 +169,21 @@ export default function BorrowerDetailsScreen({ route, navigation }: Props) {
                 <Text style={styles.borrowerName}>{details?.borrower.name || borrowerName}</Text>
                 {/* Status Badge */}
                 <View style={styles.statusBadge}>
-                  <View style={styles.statusDot} />
+                  <View style={[styles.statusDot, { backgroundColor: statusDotColor }]} />
                   <Text style={styles.statusBadgeText}>
-                    {details?.currentBalance === 0 ? 'Bayad na' : 'May Utang'}
+                    {details ? getBorrowerStatusLabel(details.status) : 'New Borrower'}
                   </Text>
                 </View>
               </View>
 
               {details?.borrowedItems && details.borrowedItems.length > 0 && (
                 <Text style={styles.dateLabel}>
-                  PETSA NG UTANG: {new Date(details.borrowedItems[0].borrowed_at).toLocaleDateString()}
+                  LAST BORROWING DATE: {formatDisplayDate(details.borrowedItems[0].borrowed_at)}
                 </Text>
               )}
 
               <View style={styles.balanceContainer}>
-                <Text style={styles.balanceLabel}>{isArchived ? 'Balanse' : 'Natitirang Balanse'}</Text>
+                <Text style={styles.balanceLabel}>{isArchived ? 'Balance' : 'Outstanding Balance'}</Text>
                 <Text style={styles.balanceValue}>₱{(details?.currentBalance || 0).toFixed(2)}</Text>
               </View>
             </View>
@@ -172,37 +191,52 @@ export default function BorrowerDetailsScreen({ route, navigation }: Props) {
             {/* 3. Current Borrowed Items Card */}
             <View style={styles.card}>
               <View style={styles.cardHeaderRow}>
-                <MaterialCommunityIcons name="notebook-outline" size={18} color={COLORS.text} />
-                <Text style={styles.cardTitle}>Mga Hiniram</Text>
+                <FeatureIcon feature="ledger" size={18} color={COLORS.text} />
+                <Text style={styles.cardTitle}>Borrowed Items</Text>
               </View>
 
               <View style={styles.itemsList}>
-                {details?.borrowedItems.map((item: BorrowedItem) => (
-                  <View key={item.id} style={styles.itemRow}>
+                {details?.borrowedItems.map((item: BorrowedItem, index: number) => (
+                  <View
+                    key={item.id}
+                    style={[
+                      styles.itemRow,
+                      index < details.borrowedItems.length - 1 && styles.itemRowBorder,
+                    ]}
+                  >
                     <View style={styles.itemRowDetails}>
                       <Text style={styles.itemName}>
                         {item.item_name}{item.item_type === 'product' ? ` × ${item.quantity ?? 1}` : ''}
                       </Text>
                       {item.item_type === 'product' && (
                         <Text style={styles.itemSubtext}>
-                          ₱{((item.amount) / (item.quantity ?? 1)).toFixed(2)} bawat isa
+                          ₱{((item.amount) / (item.quantity ?? 1)).toFixed(2)} each
                         </Text>
                       )}
+                      <View style={styles.itemDateRow}>
+                        <Feather name="calendar" size={12} color={COLORS.textMuted} />
+                        <Text style={styles.itemDateText}>
+                          {formatDisplayDate(item.borrowed_at)}
+                        </Text>
+                      </View>
+                      {item.notes && item.notes.trim() !== '' ? (
+                        <Text style={styles.itemNotesText}>Notes: {item.notes.trim()}</Text>
+                      ) : null}
                     </View>
                     <Text style={styles.itemPrice}>₱{item.amount.toFixed(2)}</Text>
                   </View>
                 ))}
                 {details?.borrowedItems.length === 0 && (
-                  <Text style={{ textAlign: 'center', color: COLORS.textMuted, marginVertical: 10 }}>Walang hiniram.</Text>
+                  <Text style={{ textAlign: 'center', color: COLORS.textMuted, marginVertical: 10 }}>No borrowed items.</Text>
                 )}
               </View>
 
               <View style={styles.divider} />
 
               <View style={styles.totalRow}>
-                <Text style={styles.totalLabel}>Kabuuang Hiniram</Text>
+                <Text style={styles.totalLabel}>Total Borrowed</Text>
                 <Text style={styles.totalValue}>
-                  ₱{(details?.borrowedItems.reduce((sum: number, item: BorrowedItem) => sum + item.amount, 0) || 0).toFixed(2)}
+                  ₱{(details?.totalBorrowed || 0).toFixed(2)}
                 </Text>
               </View>
 
@@ -213,7 +247,7 @@ export default function BorrowerDetailsScreen({ route, navigation }: Props) {
                   onPress={handleAddNewItem}
                 >
                   <MaterialCommunityIcons name="plus-circle-outline" size={16} color={COLORS.primary} />
-                  <Text style={styles.addNewItemBtnText}>Magdagdag ng Hiniram</Text>
+                  <Text style={styles.addNewItemBtnText}>Add Debt</Text>
                 </TouchableOpacity>
               )}
             </View>
@@ -222,24 +256,24 @@ export default function BorrowerDetailsScreen({ route, navigation }: Props) {
             <View style={styles.card}>
               <View style={styles.paymentSummaryRow}>
                 <View style={styles.paymentSummaryCol}>
-                  <Text style={styles.paymentSummaryLabel}>Kabuuang Bayad</Text>
+                  <Text style={styles.paymentSummaryLabel}>Total Paid</Text>
                   <Text style={styles.paymentSummaryValuePaid}>
-                    ₱{(details?.payments.reduce((sum: number, pay: Payment) => sum + pay.amount, 0) || 0).toFixed(2)}
+                    ₱{(details?.totalPayments || 0).toFixed(2)}
                   </Text>
                 </View>
                 <View style={[styles.paymentSummaryCol, styles.alignRight]}>
-                  <Text style={styles.paymentSummaryLabel}>Huling Bayad</Text>
+                  <Text style={styles.paymentSummaryLabel}>Last Payment</Text>
                   <Text style={styles.paymentSummaryValueDate}>
                     {details?.payments && details.payments.length > 0
-                      ? new Date(details.payments[0].payment_date).toLocaleDateString()
-                      : 'Wala pa'}
+                      ? formatDisplayDate(details.payments[0].payment_date)
+                      : 'None yet'}
                   </Text>
                 </View>
               </View>
 
               {/* Large Remaining Balance Box */}
               <View style={styles.remainingBalanceBox}>
-                <Text style={styles.remainingBalanceLabel}>NATITIRANG BAYAD</Text>
+                <Text style={styles.remainingBalanceLabel}>OUTSTANDING BALANCE</Text>
                 <Text style={styles.remainingBalanceValue}>₱{(details?.currentBalance || 0).toFixed(2)}</Text>
               </View>
             </View>
@@ -248,14 +282,14 @@ export default function BorrowerDetailsScreen({ route, navigation }: Props) {
 
         {/* 5. Action Buttons */}
         <View style={styles.actionsContainer}>
-          {!isArchived && (
+          {!isArchived && !loading && hasOutstandingBalance && (
             <TouchableOpacity
               style={styles.recordPaymentButton}
               activeOpacity={0.85}
               onPress={handleRecordPayment}
             >
               <MaterialCommunityIcons name="cash-register" size={18} color="#FFFFFF" />
-              <Text style={styles.recordPaymentButtonText}>Itala ang Bayad</Text>
+              <Text style={styles.recordPaymentButtonText}>Record Payment</Text>
             </TouchableOpacity>
           )}
 
@@ -265,7 +299,7 @@ export default function BorrowerDetailsScreen({ route, navigation }: Props) {
             onPress={handleViewPaymentHistory}
           >
             <MaterialCommunityIcons name="history" size={18} color={COLORS.primary} />
-            <Text style={styles.paymentHistoryButtonText}>Kasaysayan ng Bayad</Text>
+            <Text style={styles.paymentHistoryButtonText}>Transaction History</Text>
           </TouchableOpacity>
         </View>
 
@@ -282,7 +316,7 @@ export default function BorrowerDetailsScreen({ route, navigation }: Props) {
       >
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>I-manage ang Borrower</Text>
+            <Text style={styles.modalTitle}>Manage Borrower</Text>
             <Text style={[styles.modalMessage, { textAlign: 'center', marginBottom: SPACING.md }]}>
               {details?.borrower.name || borrowerName}
             </Text>
@@ -297,7 +331,7 @@ export default function BorrowerDetailsScreen({ route, navigation }: Props) {
                   }}
                 >
                   <Feather name="refresh-cw" size={16} color={COLORS.primary} />
-                  <Text style={{ fontWeight: 'bold', color: COLORS.primary }}>Ibalik ang Borrower</Text>
+                  <Text style={{ fontWeight: 'bold', color: COLORS.primary }}>Restore Borrower</Text>
                 </TouchableOpacity>
               ) : (
                 <>
@@ -305,11 +339,11 @@ export default function BorrowerDetailsScreen({ route, navigation }: Props) {
                     style={[styles.modalBtn, styles.modalBtnSecondary, { flexDirection: 'row', alignItems: 'center', gap: 8 }]}
                     onPress={() => {
                       setActionsModalVisible(false);
-                      navigation.navigate('AddBorrower' as any);
+                      navigation.navigate('AddBorrower', { editBorrowerId: borrowerId });
                     }}
                   >
                     <Feather name="edit-2" size={16} color={COLORS.primary} />
-                    <Text style={{ fontWeight: 'bold', color: COLORS.primary }}>I-edit</Text>
+                    <Text style={{ fontWeight: 'bold', color: COLORS.primary }}>Edit</Text>
                   </TouchableOpacity>
 
 
@@ -318,7 +352,7 @@ export default function BorrowerDetailsScreen({ route, navigation }: Props) {
                     onPress={handleDeletePress}
                   >
                     <Feather name="trash-2" size={16} color="#D32F2F" />
-                    <Text style={{ fontWeight: 'bold', color: '#D32F2F' }}>Tanggalin</Text>
+                    <Text style={{ fontWeight: 'bold', color: '#D32F2F' }}>Delete</Text>
                   </TouchableOpacity>
                 </>
               )}
@@ -328,7 +362,7 @@ export default function BorrowerDetailsScreen({ route, navigation }: Props) {
               style={[styles.modalBtn, styles.modalBtnSecondary, { marginTop: SPACING.sm }]}
               onPress={() => setActionsModalVisible(false)}
             >
-              <Text style={styles.modalBtnSecondaryText}>Kanselahin</Text>
+              <Text style={styles.modalBtnSecondaryText}>Cancel</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -343,12 +377,12 @@ export default function BorrowerDetailsScreen({ route, navigation }: Props) {
       >
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>Ibalik ang borrower?</Text>
+            <Text style={styles.modalTitle}>Restore borrower?</Text>
             <Text style={[styles.modalMessage, { textAlign: 'center', fontWeight: 'bold', marginBottom: SPACING.xs }]}>
               {details?.borrower.name || borrowerName}
             </Text>
             <Text style={[styles.modalMessage, { fontSize: 12, lineHeight: 18, marginBottom: SPACING.lg }]}>
-              Ang borrower na ito ay muling lilitaw sa aktibong listahan ng Ledger.
+              This borrower will reappear in the active Ledger list.
             </Text>
             
             <View style={styles.modalActionsVertical}>
@@ -356,14 +390,14 @@ export default function BorrowerDetailsScreen({ route, navigation }: Props) {
                 style={[styles.modalBtn, styles.modalBtnPrimary]}
                 onPress={handleRestoreConfirm}
               >
-                <Text style={styles.modalBtnPrimaryText}>Ibalik</Text>
+                <Text style={styles.modalBtnPrimaryText}>Restore</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
                 style={[styles.modalBtn, styles.modalBtnSecondary]}
                 onPress={() => setRestoreModalVisible(false)}
               >
-                <Text style={styles.modalBtnSecondaryText}>Kanselahin</Text>
+                <Text style={styles.modalBtnSecondaryText}>Cancel</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -379,12 +413,12 @@ export default function BorrowerDetailsScreen({ route, navigation }: Props) {
       >
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>Tanggalin ang borrower?</Text>
+            <Text style={styles.modalTitle}>Delete borrower?</Text>
             <Text style={[styles.modalMessage, { textAlign: 'center', fontWeight: 'bold', marginBottom: SPACING.xs }]}>
               {details?.borrower.name || borrowerName}
             </Text>
             <Text style={[styles.modalMessage, { fontSize: 12, lineHeight: 18, marginBottom: SPACING.lg }]}>
-              Hindi na makikita ang borrower na ito sa aktibong listahan. Ang kanyang dating utang at bayad ay mananatili bilang historical records.
+              This borrower will be moved to Archived Borrowers. Past debt and payment records will be preserved.
             </Text>
             
             <View style={styles.modalActionsVertical}>
@@ -392,21 +426,19 @@ export default function BorrowerDetailsScreen({ route, navigation }: Props) {
                 style={[styles.modalBtn, styles.modalBtnPrimary, { backgroundColor: '#D32F2F' }]}
                 onPress={handleDeleteConfirm}
               >
-                <Text style={styles.modalBtnPrimaryText}>Tanggalin</Text>
+                <Text style={styles.modalBtnPrimaryText}>Delete</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
                 style={[styles.modalBtn, styles.modalBtnSecondary]}
                 onPress={() => setDeleteModalVisible(false)}
               >
-                <Text style={styles.modalBtnSecondaryText}>Kanselahin</Text>
+                <Text style={styles.modalBtnSecondaryText}>Cancel</Text>
               </TouchableOpacity>
             </View>
           </View>
         </View>
       </Modal>
-
-
     </SafeAreaView>
   );
 }
@@ -536,20 +568,45 @@ const styles = StyleSheet.create({
   itemRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'center',
+    alignItems: 'flex-start',
+    paddingVertical: 4,
+  },
+  itemRowBorder: {
+    borderBottomWidth: 1,
+    borderBottomColor: '#F3EFEA',
+    paddingBottom: SPACING.sm,
   },
   itemRowDetails: {
     flex: 1,
+    marginRight: SPACING.sm,
   },
   itemSubtext: {
     fontSize: 12,
     color: COLORS.textMuted,
     marginTop: 2,
   },
+  itemDateRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    marginTop: 4,
+  },
+  itemDateText: {
+    fontSize: 12,
+    color: COLORS.textMuted,
+    fontWeight: '500',
+  },
+  itemNotesText: {
+    fontSize: 12,
+    color: COLORS.textMuted,
+    fontStyle: 'italic',
+    marginTop: 3,
+    lineHeight: 17,
+  },
   itemName: {
     fontSize: 14,
     color: COLORS.text,
-    fontWeight: '500',
+    fontWeight: '600',
   },
   itemPrice: {
     fontSize: 14,
@@ -634,6 +691,8 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
     color: COLORS.textMuted,
     letterSpacing: 0.5,
+    flexShrink: 1,
+    marginRight: SPACING.sm,
   },
   remainingBalanceValue: {
     fontSize: 22,

@@ -17,6 +17,11 @@
     },
     "android": {
       "package": "com.carlsteam.josync",
+      "softwareKeyboardLayoutMode": "resize",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#FFFFFF"
+      },
       "queries": [
         {
           "package": "com.facebook.orca"

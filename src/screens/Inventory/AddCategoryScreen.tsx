@@ -1,98 +1,105 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   StyleSheet,
   Text,
   View,
-  ScrollView,
   TouchableOpacity,
   TextInput,
   Platform,
+  Alert,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   MaterialCommunityIcons,
   Ionicons,
-  FontAwesome5,
   Feather,
 } from '@expo/vector-icons';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import HeaderBar from '../../components/HeaderBar';
+import BottomTabBar from '../../components/BottomTabBar';
+import CategoryIcon from '../../components/CategoryIcon';
+import KeyboardAwareScrollView from '../../components/KeyboardAwareScrollView';
 import { COLORS, SPACING, ROUNDS } from '../../theme';
 import { RootStackParamList } from '../../navigation/AppNavigator';
-import { Alert } from 'react-native';
 import { categoryService } from '../../services';
+import {
+  CATEGORY_ICON_OPTIONS,
+  CategoryIconId,
+  DEFAULT_CATEGORY_ICON,
+  resolveCategoryIcon,
+} from '../../constants/categoryIcons';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'AddCategory'>;
 
-interface IconOption {
-  id: string;
-  name: string; // Display label (e.g. "Drinks", "Snacks")
-  iconName: string; // MaterialCommunityIcons name
-}
-
-const ICON_OPTIONS: IconOption[] = [
-  { id: '1', name: 'Drinks', iconName: 'cup-water' },
-  { id: '2', name: 'Chips', iconName: 'food' },
-  { id: '3', name: 'Biscuits', iconName: 'cookie' },
-  { id: '4', name: 'Toys', iconName: 'robot-happy-outline' },
-  { id: '5', name: 'School Supplies', iconName: 'format-list-bulleted' },
-  { id: '6', name: 'Cupcakes', iconName: 'cake-variant-outline' },
+const ICON_COLUMNS = 3;
+const ICON_ROWS = [
+  CATEGORY_ICON_OPTIONS.slice(0, 3),
+  CATEGORY_ICON_OPTIONS.slice(3, 6),
+  CATEGORY_ICON_OPTIONS.slice(6, 7),
 ];
 
 // ─── Main Screen ──────────────────────────────────────────────────────────────
 
 export default function AddCategoryScreen({ route, navigation }: Props) {
-  const insets = useSafeAreaInsets();
-  const bottomPadding = insets.bottom;
-  const barHeight = 68 + bottomPadding;
   const [categoryName, setCategoryName] = useState('');
-  const [selectedIcon, setSelectedIcon] = useState<IconOption>(ICON_OPTIONS[0]);
+  const [selectedIconId, setSelectedIconId] = useState<CategoryIconId>(DEFAULT_CATEGORY_ICON.id);
+  const hasUserSelectedIconRef = useRef(false);
   const editCategoryId = route.params?.editCategoryId;
 
-  useEffect(() => {
-    if (editCategoryId) {
-      const loadCategory = async () => {
-        try {
-          const category = await categoryService.getCategoryById(editCategoryId);
-          if (category) {
-            setCategoryName(category.name);
-          }
-        } catch (error) {
-          console.error('Failed to load category:', error);
-        }
-      };
-      loadCategory();
-    }
-  }, [editCategoryId]);
+  const selectedIcon = useMemo(
+    () =>
+      CATEGORY_ICON_OPTIONS.find((option) => option.id === selectedIconId) ??
+      DEFAULT_CATEGORY_ICON,
+    [selectedIconId]
+  );
 
   useEffect(() => {
-    const normalized = categoryName.toLowerCase();
-    let matchedIcon = ICON_OPTIONS[0];
-    if (normalized.includes('school') || normalized.includes('papel') || normalized.includes('sulat')) {
-      matchedIcon = ICON_OPTIONS.find(o => o.iconName === 'pencil') || ICON_OPTIONS[0];
-    } else if (normalized.includes('chip') || normalized.includes('chichirya') || normalized.includes('snack')) {
-      matchedIcon = ICON_OPTIONS.find(o => o.iconName === 'food') || ICON_OPTIONS[0];
-    } else if (normalized.includes('biskwit') || normalized.includes('biscuits') || normalized.includes('tinapay')) {
-      matchedIcon = ICON_OPTIONS.find(o => o.iconName === 'cookie') || ICON_OPTIONS[0];
-    } else if (normalized.includes('laruan') || normalized.includes('toy')) {
-      matchedIcon = ICON_OPTIONS.find(o => o.iconName === 'robot-happy-outline') || ICON_OPTIONS[0];
-    } else if (normalized.includes('cupcake') || normalized.includes('cake')) {
-      matchedIcon = ICON_OPTIONS.find(o => o.iconName === 'cake-variant-outline') || ICON_OPTIONS[0];
+    hasUserSelectedIconRef.current = false;
+
+    if (!editCategoryId) {
+      return;
     }
-    setSelectedIcon(matchedIcon);
-  }, [categoryName]);
+
+    let isMounted = true;
+
+    const loadCategory = async () => {
+      try {
+        const category = await categoryService.getCategoryById(editCategoryId);
+        if (isMounted && category) {
+          setCategoryName(category.name);
+          if (!hasUserSelectedIconRef.current) {
+            const savedIcon = resolveCategoryIcon(category.icon, category.name);
+            setSelectedIconId(savedIcon.id);
+          }
+        }
+      } catch (error) {
+        console.error('Failed to load category:', error);
+      }
+    };
+
+    loadCategory();
+
+    return () => {
+      isMounted = false;
+    };
+  }, [editCategoryId]);
+
+  const handleSelectIcon = (iconId: CategoryIconId) => {
+    hasUserSelectedIconRef.current = true;
+    setSelectedIconId(iconId);
+  };
 
   const handleSave = async () => {
     try {
       if (editCategoryId) {
-        await categoryService.updateCategory(editCategoryId, categoryName);
+        await categoryService.updateCategory(editCategoryId, categoryName, selectedIconId);
       } else {
-        await categoryService.createCategory(categoryName);
+        await categoryService.createCategory(categoryName, selectedIconId);
       }
       navigation.goBack();
     } catch (error: any) {
-      Alert.alert('Error', error.message || 'Hindi ma-save ang kategorya.');
+      Alert.alert('Error', error.message || 'Could not save category.');
     }
   };
 
@@ -107,18 +114,16 @@ export default function AddCategoryScreen({ route, navigation }: Props) {
       {/* 1. Header Bar */}
       <HeaderBar onBack={() => navigation.goBack()} />
 
-      <ScrollView
+      <KeyboardAwareScrollView
         style={styles.scrollView}
         contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
       >
         {/* 2. Category Name Input Section */}
         <View style={styles.section}>
-          <Text style={styles.fieldLabel}>Pangalan ng Kategorya</Text>
+          <Text style={styles.fieldLabel}>Category Name</Text>
           <TextInput
             style={styles.textInput}
-            placeholder="Hal. Malamig na Inumin, Chichirya..."
+            placeholder="e.g. Cold Drinks, Chips..."
             placeholderTextColor={COLORS.textMuted}
             value={categoryName}
             onChangeText={setCategoryName}
@@ -129,48 +134,73 @@ export default function AddCategoryScreen({ route, navigation }: Props) {
         {/* 3. Category Icon Selection Card */}
         <View style={styles.iconSelectionCard}>
           <View style={styles.selectionHeader}>
-            <Text style={styles.selectionTitle}>Icon ng Kategorya</Text>
-            <Text style={styles.activeIconLabel}>{selectedIcon.name}</Text>
+            <Text style={styles.selectionTitle}>Category Icon</Text>
+            <Text style={styles.activeIconLabel}>{selectedIcon.label}</Text>
           </View>
 
-          {/* Large Preview Display */}
+          {/* Compact Selected Icon Preview */}
           <View style={styles.previewIconWrapper}>
-            <View style={styles.largeIconCircle}>
-              <MaterialCommunityIcons
-                name={selectedIcon.iconName as any}
-                size={38}
+            <View style={styles.previewIconCircle}>
+              <CategoryIcon
+                iconId={selectedIcon.id}
+                size={28}
                 color={COLORS.primary}
               />
             </View>
           </View>
 
-          {/* Icon Selector Grid */}
-          {!editCategoryId && (
-            <View style={styles.iconGrid}>
-              {ICON_OPTIONS.map((option) => {
-                const isSelected = option.id === selectedIcon.id;
-                return (
-                  <TouchableOpacity
-                    key={option.id}
-                    style={[
-                      styles.gridTile,
-                      isSelected ? styles.gridTileSelected : styles.gridTileUnselected,
-                    ]}
-                    onPress={() => setSelectedIcon(option)}
-                    activeOpacity={0.8}
-                  >
-                    <View style={styles.iconWrapper}>
-                      <MaterialCommunityIcons
-                        name={option.iconName as any}
-                        size={22}
-                        color={isSelected ? COLORS.primary : COLORS.textMuted}
+          {/* 3-Column Compact Icon Selector Grid (7 options) */}
+          <View style={styles.iconGrid}>
+            {ICON_ROWS.map((row, rowIndex) => {
+              const emptySlots = ICON_COLUMNS - row.length;
+              return (
+                <View key={`icon-row-${rowIndex}`} style={styles.iconGridRow}>
+                  {row.map((option) => {
+                    const isSelected = option.id === selectedIconId;
+                    return (
+                      <TouchableOpacity
+                        key={option.id}
+                        style={[
+                          styles.gridTile,
+                          isSelected ? styles.gridTileSelected : styles.gridTileUnselected,
+                        ]}
+                        onPress={() => handleSelectIcon(option.id)}
+                        activeOpacity={0.8}
+                        accessibilityRole="radio"
+                        accessibilityState={{ selected: isSelected }}
+                        accessibilityLabel={option.label}
+                      >
+                        <View style={styles.iconGlyphBox}>
+                          <CategoryIcon
+                            iconId={option.id}
+                            size={24}
+                            color={isSelected ? COLORS.primary : COLORS.textMuted}
+                          />
+                        </View>
+                        <Text
+                          style={[
+                            styles.gridTileLabel,
+                            isSelected && styles.gridTileLabelSelected,
+                          ]}
+                          numberOfLines={2}
+                        >
+                          {option.label}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                  {emptySlots > 0 &&
+                    Array.from({ length: emptySlots }).map((_, spacerIdx) => (
+                      <View
+                        key={`spacer-${rowIndex}-${spacerIdx}`}
+                        style={styles.gridSpacer}
+                        pointerEvents="none"
                       />
-                    </View>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          )}
+                    ))}
+                </View>
+              );
+            })}
+          </View>
         </View>
 
         {/* 5. Action Buttons */}
@@ -186,7 +216,7 @@ export default function AddCategoryScreen({ route, navigation }: Props) {
               color="#FFFFFF"
               style={styles.saveIcon}
             />
-            <Text style={styles.saveButtonText}>I-save ang Kategorya</Text>
+            <Text style={styles.saveButtonText}>Save Category</Text>
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -194,65 +224,13 @@ export default function AddCategoryScreen({ route, navigation }: Props) {
             activeOpacity={0.85}
             onPress={handleCancel}
           >
-            <Text style={styles.cancelButtonText}>Kanselahin</Text>
+            <Text style={styles.cancelButtonText}>Cancel</Text>
           </TouchableOpacity>
         </View>
-      </ScrollView>
+      </KeyboardAwareScrollView>
 
-      {/* 6. Mock Bottom Navigation Bar */}
-      <View style={[styles.bottomTabBar, { height: barHeight, paddingBottom: bottomPadding }]}>
-        {/* Home */}
-        <TouchableOpacity
-          style={styles.tabButton}
-          activeOpacity={0.8}
-          onPress={() => navigation.navigate('Dashboard')}
-        >
-          <MaterialCommunityIcons name="storefront-outline" size={22} color={COLORS.textMuted} />
-          <Text style={styles.inactiveTabText}>Home</Text>
-        </TouchableOpacity>
-
-        {/* Inventory (active) */}
-        <TouchableOpacity
-          style={styles.tabButton}
-          activeOpacity={0.8}
-          onPress={() => navigation.navigate('Inventory')}
-        >
-          <View style={styles.activeTabOutline}>
-            <MaterialCommunityIcons name="archive" size={22} color={COLORS.primary} />
-          </View>
-          <Text style={styles.activeTabText}>Paninda</Text>
-        </TouchableOpacity>
-
-        {/* List */}
-        <TouchableOpacity
-          style={styles.tabButton}
-          activeOpacity={0.8}
-          onPress={() => navigation.navigate('ShoppingList')}
-        >
-          <MaterialCommunityIcons name="format-list-bulleted" size={22} color={COLORS.textMuted} />
-          <Text style={styles.inactiveTabText}>Listahan</Text>
-        </TouchableOpacity>
-
-        {/* Ledger */}
-        <TouchableOpacity
-          style={styles.tabButton}
-          activeOpacity={0.8}
-          onPress={() => navigation.navigate('Ledger')}
-        >
-          <Feather name="book-open" size={22} color={COLORS.textMuted} />
-          <Text style={styles.inactiveTabText}>Utang</Text>
-        </TouchableOpacity>
-
-        {/* Reports */}
-        <TouchableOpacity
-          style={styles.tabButton}
-          activeOpacity={0.8}
-          onPress={() => navigation.navigate('Reports')}
-        >
-          <Ionicons name="bar-chart-outline" size={22} color={COLORS.textMuted} />
-          <Text style={styles.inactiveTabText}>Buod</Text>
-        </TouchableOpacity>
-      </View>
+      {/* 6. Bottom Navigation Bar */}
+      <BottomTabBar activeTab="Inventory" navigation={navigation} />
     </SafeAreaView>
   );
 }
@@ -311,50 +289,88 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: SPACING.md,
+    marginBottom: SPACING.sm,
   },
   selectionTitle: {
     fontSize: 14,
     fontWeight: 'bold',
-    color: COLORS.textMuted,
+    color: COLORS.text,
   },
   activeIconLabel: {
-    fontSize: 14,
-    fontWeight: 'bold',
+    fontSize: 13,
+    fontWeight: '700',
     color: COLORS.primary,
   },
   previewIconWrapper: {
     alignItems: 'center',
     justifyContent: 'center',
-    marginVertical: SPACING.sm,
+    marginTop: SPACING.xs,
+    marginBottom: SPACING.md,
   },
-  largeIconCircle: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
-    backgroundColor: '#FCEAE3', // soft peach circular badge background
+  previewIconCircle: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: '#FCEAE3',
+    borderWidth: 1,
+    borderColor: '#F0D5C9',
     alignItems: 'center',
     justifyContent: 'center',
   },
   iconGrid: {
+    gap: SPACING.sm,
+  },
+  iconGridRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    gap: SPACING.md,
-    marginTop: SPACING.md,
+    alignItems: 'stretch',
+    gap: SPACING.sm,
   },
   gridTile: {
-    width: '30%',
-    aspectRatio: 1,
+    flex: 1,
+    flexBasis: 0,
+    minWidth: 0,
+    height: 80,
     borderRadius: ROUNDS.md,
+    borderWidth: 1.5,
+    paddingVertical: 8,
+    paddingHorizontal: 6,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  gridSpacer: {
+    flex: 1,
+    flexBasis: 0,
+    minWidth: 0,
+    height: 80,
+    borderWidth: 1.5,
+    borderColor: 'transparent',
+    paddingVertical: 8,
+    paddingHorizontal: 6,
+  },
   gridTileSelected: {
-    backgroundColor: '#FCEAE3', // soft peach background active
+    backgroundColor: '#FCEAE3',
+    borderColor: COLORS.primary,
   },
   gridTileUnselected: {
-    backgroundColor: '#F3EDE4', // soft gray-cream background inactive
+    backgroundColor: '#F7F4F0',
+    borderColor: COLORS.border,
+  },
+  iconGlyphBox: {
+    height: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 4,
+  },
+  gridTileLabel: {
+    fontSize: 11,
+    lineHeight: 14,
+    fontWeight: '500',
+    color: COLORS.textMuted,
+    textAlign: 'center',
+  },
+  gridTileLabelSelected: {
+    color: COLORS.primary,
+    fontWeight: '700',
   },
 
   // ── Action Buttons ──
@@ -392,12 +408,6 @@ const styles = StyleSheet.create({
     color: COLORS.primary,
     fontSize: 14,
     fontWeight: 'bold',
-  },
-  iconWrapper: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    width: '100%',
   },
 
   // ── Bottom Nav ──

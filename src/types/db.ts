@@ -1,6 +1,7 @@
 export interface Category {
   id: string;
   name: string;
+  icon?: string | null;
   created_at: string;
   updated_at: string;
   deleted_at: string | null;
@@ -48,6 +49,7 @@ export interface BorrowedItem {
   created_at: string;
   updated_at: string;
   deleted_at: string | null;
+  cancellation_reason?: string | null;
   quantity: number;
 }
 
@@ -60,6 +62,7 @@ export interface Payment {
   created_at: string;
   updated_at: string;
   deleted_at: string | null;
+  cancellation_reason?: string | null;
 }
 
 export interface DailySale {

@@ -5,24 +5,28 @@ import {
   View,
   ScrollView,
   TouchableOpacity,
+  TextInput,
   ActivityIndicator,
   Modal,
   Alert,
+  Platform,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   MaterialCommunityIcons,
   FontAwesome5,
+  Feather,
 } from '@expo/vector-icons';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useFocusEffect } from '@react-navigation/native';
 import { RootStackParamList } from '../../navigation/AppNavigator';
 import BottomTabBar, { useBottomBarHeight } from '../../components/BottomTabBar';
 import HeaderBar from '../../components/HeaderBar';
+import KeyboardAwareModal from '../../components/KeyboardAwareModal';
 import { COLORS, SPACING, ROUNDS } from '../../theme';
 import { shoppingListService, StoreShoppingItem } from '../../services/shoppingListService';
-import { productService } from '../../services/productService';
+import { storeService } from '../../services/storeService';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'StoreShoppingList'>;
 
@@ -31,16 +35,34 @@ export default function StoreShoppingListScreen({ route, navigation }: Props) {
   const bottomBarHeight = useBottomBarHeight();
 
   const [items, setItems] = useState<StoreShoppingItem[]>([]);
+  const [currentStoreName, setCurrentStoreName] = useState(storeName);
   const [loading, setLoading] = useState(true);
   const [modalVisible, setModalVisible] = useState(false);
+
+  // Edit Store modal state
+  const [editModalVisible, setEditModalVisible] = useState(false);
+  const [editStoreNameInput, setEditStoreNameInput] = useState('');
+  const [editStoreError, setEditStoreError] = useState<string | null>(null);
+  const [savingStore, setSavingStore] = useState(false);
 
   const loadStoreItems = async () => {
     try {
       setLoading(true);
-      const groups = await shoppingListService.getStoreGroupedShoppingItems(listId);
+      const [groups, latestStore] = await Promise.all([
+        shoppingListService.getStoreGroupedShoppingItems(listId),
+        storeId ? storeService.getStoreById(storeId) : Promise.resolve(null),
+      ]);
+
+      if (latestStore) {
+        setCurrentStoreName(latestStore.name);
+      }
+
       const matchedGroup = groups.find((g) => g.storeId === storeId);
       if (matchedGroup) {
         setItems(matchedGroup.items);
+        if (!latestStore) {
+          setCurrentStoreName(matchedGroup.storeName);
+        }
       } else {
         setItems([]);
       }
@@ -48,6 +70,40 @@ export default function StoreShoppingListScreen({ route, navigation }: Props) {
       console.error('Failed to load store items:', err);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleOpenEditStore = () => {
+    if (!storeId) return;
+    setEditStoreNameInput(currentStoreName);
+    setEditStoreError(null);
+    setEditModalVisible(true);
+  };
+
+  const handleCloseEditStore = () => {
+    if (savingStore) return;
+    setEditModalVisible(false);
+    setEditStoreError(null);
+  };
+
+  const handleSaveStoreName = async () => {
+    if (!storeId) return;
+    const trimmed = editStoreNameInput.trim();
+    if (!trimmed) {
+      setEditStoreError('Store name is required.');
+      return;
+    }
+
+    try {
+      setSavingStore(true);
+      setEditStoreError(null);
+      await storeService.updateStore(storeId, trimmed);
+      setCurrentStoreName(trimmed);
+      setEditModalVisible(false);
+    } catch (err: any) {
+      setEditStoreError(err?.message || 'Could not update store name.');
+    } finally {
+      setSavingStore(false);
     }
   };
 
@@ -72,37 +128,26 @@ export default function StoreShoppingListScreen({ route, navigation }: Props) {
     }
   };
 
-  const executeCompletion = async (itemsToComplete: StoreShoppingItem[]) => {
+  const executeStoreCompletion = async (itemsToComplete: StoreShoppingItem[]) => {
     try {
       setLoading(true);
 
-      // 1. Update stock status of all products to 'high' (Marami)
-      for (const item of itemsToComplete) {
-        await productService.updateStockStatus(item.productId, 'high', true);
-      }
-
-      // 2. Mark any unchecked item as purchased in the database
-      for (const item of itemsToComplete) {
-        if (!item.purchased) {
-          await shoppingListService.markItemAsPurchased(item.id, true);
-        }
-      }
-
-      // 3. Complete the active shopping list if all items in the list are completed
-      const allGroups = await shoppingListService.getStoreGroupedShoppingItems(listId);
-      const totalRemainingUnchecked = allGroups
-        .flatMap((g) => g.items)
-        .filter((i) => !itemsToComplete.some((completed) => completed.id === i.id) && !i.purchased)
-        .length;
-
-      if (totalRemainingUnchecked === 0) {
-        await shoppingListService.completeShoppingList(listId);
-      }
+      // Complete only this store's items; do not finalize the overall shopping session
+      await shoppingListService.completeStoreItems(
+        listId,
+        itemsToComplete.map((item) => item.id)
+      );
 
       setModalVisible(false);
-      navigation.navigate('Dashboard');
+
+      // Return to the main Shopping List screen without stacking duplicate screens
+      if (navigation.canGoBack()) {
+        navigation.goBack();
+      } else {
+        navigation.navigate('ShoppingList');
+      }
     } catch (error: any) {
-      Alert.alert('Error', error.message || 'Hindi matapos ang pagbili.');
+      Alert.alert('Error', error.message || 'Could not complete shopping at this store.');
     } finally {
       setLoading(false);
     }
@@ -115,12 +160,12 @@ export default function StoreShoppingListScreen({ route, navigation }: Props) {
     if (hasUnchecked) {
       setModalVisible(true);
     } else {
-      await executeCompletion(items);
+      await executeStoreCompletion(items);
     }
   };
 
   const handleConfirmAllPurchased = async () => {
-    await executeCompletion(items);
+    await executeStoreCompletion(items);
   };
 
   const totalProducts = items.length;
@@ -143,10 +188,26 @@ export default function StoreShoppingListScreen({ route, navigation }: Props) {
         {/* 2. Subheader Area */}
         <View style={styles.subheader}>
           <View style={styles.subheaderLeft}>
-            <Text style={styles.planLabel}>MGA BIBILHIN SA TINDAHAN</Text>
-            <Text style={styles.subheaderTitle}>{storeName}</Text>
+            <Text style={styles.planLabel}>ITEMS TO BUY AT THIS STORE</Text>
+            <View style={styles.storeTitleRow}>
+              <Text style={styles.subheaderTitle} numberOfLines={2}>
+                {currentStoreName}
+              </Text>
+              {storeId && (
+                <TouchableOpacity
+                  style={styles.editStoreBtn}
+                  activeOpacity={0.75}
+                  onPress={handleOpenEditStore}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Edit Store"
+                >
+                  <Feather name="edit-2" size={16} color={COLORS.primary} />
+                </TouchableOpacity>
+              )}
+            </View>
             <Text style={styles.subheaderSubtitle}>
-              {purchasedCount} ng {totalProducts} paninda ang nabili na sa tindahang ito.
+              {purchasedCount} of {totalProducts} {totalProducts === 1 ? 'item' : 'items'} purchased at this store.
             </Text>
           </View>
           <View style={styles.storeIconCircle}>
@@ -164,11 +225,11 @@ export default function StoreShoppingListScreen({ route, navigation }: Props) {
                 <Text style={styles.summaryBadgeText}>{totalProducts}</Text>
               </View>
               <View>
-                <Text style={styles.summaryTitle}>Mga Bibilhin Dito</Text>
+                <Text style={styles.summaryTitle}>Items to Buy Here</Text>
                 <Text style={styles.summarySubtitle}>
                   {purchasedCount === totalProducts && totalProducts > 0
-                    ? 'Kumpleto na ang pagbili sa tindahang ito!'
-                    : 'I-check ang mga panindang nabili na'}
+                    ? 'Shopping at this store is complete!'
+                    : 'Check off items as you buy them'}
                 </Text>
               </View>
             </View>
@@ -178,22 +239,22 @@ export default function StoreShoppingListScreen({ route, navigation }: Props) {
               {/* Card 1: Low Stock */}
               <View style={styles.statCard}>
                 <Text style={styles.statNumberLow}>{lowStockCount}</Text>
-                <Text style={styles.statLabel}>Kaunti ang Stock</Text>
+                <Text style={styles.statLabel}>Low Stock</Text>
               </View>
 
               {/* Card 2: Out of Stock */}
               <View style={styles.statCard}>
                 <Text style={styles.statNumberOut}>{outOfStockCount}</Text>
-                <Text style={styles.statLabel}>Ubos na Stock</Text>
+                <Text style={styles.statLabel}>Out of Stock</Text>
               </View>
             </View>
 
             {/* 4. Product Checklist */}
             <View style={styles.itemsSection}>
-              <Text style={styles.sectionHeaderTitle}>LISTAHAN NG MGA PANINDA</Text>
+              <Text style={styles.sectionHeaderTitle}>PRODUCT CHECKLIST</Text>
 
               {items.length === 0 ? (
-                <Text style={styles.emptyText}>Walang paninda para sa tindahang ito.</Text>
+                <Text style={styles.emptyText}>No items for this store.</Text>
               ) : (
                 <View style={styles.itemsList}>
                   {items.map((item) => {
@@ -262,7 +323,7 @@ export default function StoreShoppingListScreen({ route, navigation }: Props) {
                                 : styles.statusBadgeTextLow,
                             ]}
                           >
-                            {isChecked ? 'NABILI NA' : isOut ? 'UBOS' : 'KAUNTI'}
+                            {isChecked ? 'BOUGHT' : isOut ? 'OUT' : 'LOW'}
                           </Text>
                         </View>
                       </TouchableOpacity>
@@ -300,8 +361,11 @@ export default function StoreShoppingListScreen({ route, navigation }: Props) {
               styles.finishButtonText,
               (items.length === 0 || loading) && styles.finishButtonTextDisabled,
             ]}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.85}
           >
-            Tapusin ang Pagbili
+            Finish Shopping at This Store
           </Text>
         </TouchableOpacity>
       </View>
@@ -315,9 +379,9 @@ export default function StoreShoppingListScreen({ route, navigation }: Props) {
       >
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>May hindi ka na-check.</Text>
+            <Text style={styles.modalTitle}>Some items are unchecked.</Text>
             <Text style={styles.modalMessage}>
-              Sigurado ka bang nabili mo lahat ng paninda sa tindahang ito?
+              Are you sure you bought all the items at this store?
             </Text>
 
             <View style={styles.modalActions}>
@@ -326,7 +390,7 @@ export default function StoreShoppingListScreen({ route, navigation }: Props) {
                 onPress={() => setModalVisible(false)}
               >
                 <Text style={styles.modalBtnCancelText} numberOfLines={2}>
-                  Balikan ang Listahan
+                  Back to List
                 </Text>
               </TouchableOpacity>
 
@@ -335,13 +399,68 @@ export default function StoreShoppingListScreen({ route, navigation }: Props) {
                 onPress={handleConfirmAllPurchased}
               >
                 <Text style={styles.modalBtnFinishText} numberOfLines={2}>
-                  Oo, Nabili Ko Lahat
+                  Yes, Bought All
                 </Text>
               </TouchableOpacity>
             </View>
           </View>
         </View>
       </Modal>
+
+      {/* 7. Edit Store Modal */}
+      <KeyboardAwareModal
+        visible={editModalVisible}
+        onRequestClose={handleCloseEditStore}
+      >
+        <View style={styles.editModalContent}>
+          <Text style={styles.modalTitle}>Edit Store</Text>
+
+          <View style={styles.editFieldGroup}>
+            <Text style={styles.editFieldLabel}>Store Name</Text>
+            <TextInput
+              style={styles.editTextInput}
+              placeholder="Enter store name"
+              placeholderTextColor={COLORS.textMuted}
+              value={editStoreNameInput}
+              onChangeText={(text) => {
+                setEditStoreNameInput(text);
+                if (editStoreError) setEditStoreError(null);
+              }}
+              maxLength={50}
+              autoFocus
+              returnKeyType="done"
+              onSubmitEditing={handleSaveStoreName}
+            />
+            {editStoreError ? (
+              <Text style={styles.editErrorText}>{editStoreError}</Text>
+            ) : null}
+          </View>
+
+          <View style={styles.editModalActions}>
+            <TouchableOpacity
+              style={[styles.editModalBtn, styles.editModalBtnPrimary]}
+              activeOpacity={0.85}
+              onPress={handleSaveStoreName}
+              disabled={savingStore}
+            >
+              {savingStore ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <Text style={styles.editModalBtnPrimaryText}>Save Changes</Text>
+              )}
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.editModalBtn, styles.editModalBtnCancel]}
+              activeOpacity={0.85}
+              onPress={handleCloseEditStore}
+              disabled={savingStore}
+            >
+              <Text style={styles.editModalBtnCancelText}>Cancel</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </KeyboardAwareModal>
 
       <BottomTabBar activeTab="List" navigation={navigation} />
     </SafeAreaView>
@@ -377,11 +496,27 @@ const styles = StyleSheet.create({
     letterSpacing: 0.5,
     marginBottom: 4,
   },
+  storeTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.xs,
+    marginBottom: 6,
+  },
   subheaderTitle: {
     fontSize: 22,
     fontWeight: 'bold',
     color: COLORS.text,
-    marginBottom: 6,
+    flexShrink: 1,
+  },
+  editStoreBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: '#FCEAE3',
+    borderWidth: 1,
+    borderColor: '#F0D5C9',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   subheaderSubtitle: {
     fontSize: 13,
@@ -660,5 +795,68 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: 'bold',
     textAlign: 'center',
+  },
+  editModalContent: {
+    width: '100%',
+    maxWidth: 340,
+    backgroundColor: COLORS.surface,
+    borderRadius: ROUNDS.md,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    padding: SPACING.lg,
+  },
+  editFieldGroup: {
+    marginTop: SPACING.xs,
+    marginBottom: SPACING.lg,
+  },
+  editFieldLabel: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: COLORS.text,
+    marginBottom: SPACING.xs,
+  },
+  editTextInput: {
+    backgroundColor: COLORS.background,
+    borderColor: '#D1CAC2',
+    borderWidth: 1.5,
+    borderRadius: ROUNDS.md,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: Platform.OS === 'ios' ? 13 : 10,
+    fontSize: 15,
+    color: COLORS.text,
+  },
+  editErrorText: {
+    color: '#D32F2F',
+    fontSize: 12,
+    fontWeight: '600',
+    marginTop: 6,
+  },
+  editModalActions: {
+    gap: SPACING.sm,
+  },
+  editModalBtn: {
+    minHeight: 46,
+    borderRadius: ROUNDS.full,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: SPACING.md,
+  },
+  editModalBtnPrimary: {
+    backgroundColor: COLORS.primary,
+  },
+  editModalBtnPrimaryText: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  editModalBtnCancel: {
+    backgroundColor: 'transparent',
+    borderWidth: 1.5,
+    borderColor: COLORS.border,
+  },
+  editModalBtnCancelText: {
+    color: COLORS.textMuted,
+    fontSize: 15,
+    fontWeight: '600',
   },
 });

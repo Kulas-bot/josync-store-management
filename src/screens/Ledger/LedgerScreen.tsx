@@ -3,7 +3,6 @@ import {
   StyleSheet,
   Text,
   View,
-  ScrollView,
   TouchableOpacity,
   TextInput,
   Platform,
@@ -20,6 +19,9 @@ import {
   Feather,
 } from '@expo/vector-icons';
 import HeaderBar from '../../components/HeaderBar';
+import FeatureIcon from '../../components/FeatureIcon';
+import KeyboardAwareScrollView from '../../components/KeyboardAwareScrollView';
+import { useKeyboardMetrics } from '../../hooks/useKeyboardMetrics';
 import { COLORS, SPACING, ROUNDS } from '../../theme';
 import BottomTabBar, { useBottomBarHeight } from '../../components/BottomTabBar';
 import { borrowerService, LedgerSummaryItem } from '../../services/borrowerService';
@@ -35,6 +37,7 @@ interface BorrowerUI extends LedgerSummaryItem {
 
 export default function LedgerScreen({ navigation }: any) {
   const bottomBarHeight = useBottomBarHeight();
+  const { isKeyboardVisible } = useKeyboardMetrics();
   const [searchQuery, setSearchQuery] = useState('');
   const [borrowers, setBorrowers] = useState<BorrowerUI[]>([]);
   const [summary, setSummary] = useState<DashboardBorrowerSummary | null>(null);
@@ -98,19 +101,17 @@ export default function LedgerScreen({ navigation }: any) {
       {/* 1. Header Bar */}
       <HeaderBar onBack={() => navigation.goBack()} />
 
-      <ScrollView
+      <KeyboardAwareScrollView
         style={styles.scrollView}
         contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
       >
         {/* Subheader Title */}
         <View style={styles.subheader}>
           <View style={styles.subheaderLeft}>
-            <Text style={styles.subheaderTitle}>Talaan</Text>
+            <Text style={styles.subheaderTitle}>Ledger</Text>
           </View>
           <TouchableOpacity style={styles.historyBtn} onPress={handleViewAllActivity}>
-            <MaterialCommunityIcons name="book-open-outline" size={22} color={COLORS.text} />
+            <FeatureIcon feature="ledger" size={22} color={COLORS.text} />
           </TouchableOpacity>
         </View>
 
@@ -119,7 +120,7 @@ export default function LedgerScreen({ navigation }: any) {
           <Feather name="search" size={16} color={COLORS.textMuted} style={styles.searchIcon} />
           <TextInput
             style={styles.searchInput}
-            placeholder="Maghanap ng nangutang..."
+            placeholder="Search borrowers..."
             placeholderTextColor={COLORS.textMuted}
             value={searchQuery}
             onChangeText={setSearchQuery}
@@ -132,21 +133,25 @@ export default function LedgerScreen({ navigation }: any) {
             <ActivityIndicator size="small" color="#FFFFFF" />
           ) : (
             <>
-              <Text style={styles.summaryLabel}>KABUUANG UTANG</Text>
+              <Text style={styles.summaryLabel}>OUTSTANDING BALANCE</Text>
               <Text style={styles.summaryValue}>₱{(summary?.totalOwed || 0).toFixed(2)}</Text>
 
               {/* Stats Cards Row */}
               <View style={styles.statsRow}>
                 {/* Active Card */}
                 <View style={styles.statCard}>
-                  <Text style={styles.statLabel}>May Utang</Text>
-                  <Text style={styles.statValue}>{summary?.withBalanceCount || 0} Nangutang</Text>
+                  <Text style={styles.statLabel}>With Balance</Text>
+                  <Text style={styles.statValue}>
+                    {summary?.withBalanceCount || 0} {(summary?.withBalanceCount || 0) === 1 ? 'Borrower' : 'Borrowers'}
+                  </Text>
                 </View>
 
                 {/* Paid Card */}
                 <View style={styles.statCard}>
-                  <Text style={styles.statLabel}>Bayad na</Text>
-                  <Text style={styles.statValue}>{summary?.paidCount || 0} Nangutang</Text>
+                  <Text style={styles.statLabel}>Fully Paid</Text>
+                  <Text style={styles.statValue}>
+                    {summary?.paidCount || 0} {(summary?.paidCount || 0) === 1 ? 'Borrower' : 'Borrowers'}
+                  </Text>
                 </View>
               </View>
             </>
@@ -156,16 +161,16 @@ export default function LedgerScreen({ navigation }: any) {
           <View style={styles.infoBadge}>
             <MaterialCommunityIcons name="information-outline" size={14} color="#FFFFFF" />
             <Text style={styles.infoBadgeText}>
-              I-track ang mga utang at bayad ng mga customer.
+              Track customer debts and payments.
             </Text>
           </View>
         </View>
 
         {/* 4. Borrowers Subheader */}
         <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>Mga Nangutang</Text>
+          <Text style={styles.sectionTitle}>Borrowers</Text>
           <TouchableOpacity onPress={handleViewAllActivity}>
-            <Text style={styles.viewAllBtn}>Tingnan Lahat</Text>
+            <Text style={styles.viewAllBtn}>View All</Text>
           </TouchableOpacity>
         </View>
 
@@ -180,20 +185,20 @@ export default function LedgerScreen({ navigation }: any) {
               {filteredBorrowers.map((borrower) => {
                 let statusBg = '#FDF0DC';
                 let statusText = '#C87619';
-                let statusLabel = 'Bahagyang Bayad';
+                let statusLabel = 'Partially Paid';
 
                 if (borrower.status === 'NEW') {
                   statusBg = '#EAEFFD';
                   statusText = '#3F51B5';
-                  statusLabel = 'Bagong Borrower';
+                  statusLabel = 'New Borrower';
                 } else if (borrower.status === 'PAID') {
                   statusBg = '#E2F7E6';
                   statusText = '#2D8A4E';
-                  statusLabel = 'Bayad na';
+                  statusLabel = 'Fully Paid';
                 } else if (borrower.status === 'UNPAID') {
                   statusBg = '#FCE4E4';
                   statusText = '#D32F2F';
-                  statusLabel = 'Hindi Pa Bayad';
+                  statusLabel = 'Unpaid';
                 }
 
                 return (
@@ -252,7 +257,7 @@ export default function LedgerScreen({ navigation }: any) {
 
               {filteredBorrowers.length === 0 && (
                 <View style={styles.emptyContainer}>
-                  <MaterialCommunityIcons name="notebook-outline" size={48} color="#D1CAC2" />
+                  <FeatureIcon feature="ledger" size={48} color="#D1CAC2" />
                   <Text style={styles.emptyText}>No borrowers found.</Text>
                 </View>
               )}
@@ -262,17 +267,19 @@ export default function LedgerScreen({ navigation }: any) {
 
         {/* Padding so FAB does not cover list */}
         <View style={{ height: bottomBarHeight + 36 }} />
-      </ScrollView>
+      </KeyboardAwareScrollView>
 
       {/* 6. Floating Action Button */}
-      <TouchableOpacity
-        style={[styles.fab, { bottom: bottomBarHeight + 16 }]}
-        activeOpacity={0.85}
-        onPress={handleAddBorrower}
-      >
-        <MaterialCommunityIcons name="account-plus-outline" size={20} color="#FFFFFF" />
-        <Text style={styles.fabText}>ADD BORROWER</Text>
-      </TouchableOpacity>
+      {!isKeyboardVisible && (
+        <TouchableOpacity
+          style={[styles.fab, { bottom: bottomBarHeight + 16 }]}
+          activeOpacity={0.85}
+          onPress={handleAddBorrower}
+        >
+          <MaterialCommunityIcons name="account-plus-outline" size={20} color="#FFFFFF" />
+          <Text style={styles.fabText}>Add Borrower</Text>
+        </TouchableOpacity>
+      )}
 
       <BottomTabBar activeTab="Ledger" navigation={navigation} />
     </SafeAreaView>
@@ -446,14 +453,14 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: '#FCEAE3', // soft peach
+    backgroundColor: COLORS.avatarBg,
     alignItems: 'center',
     justifyContent: 'center',
   },
   avatarText: {
     fontSize: 14,
     fontWeight: 'bold',
-    color: COLORS.primary,
+    color: COLORS.avatarText,
   },
   borrowerInfo: {
     flex: 1,

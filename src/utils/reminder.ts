@@ -7,5 +7,5 @@
  */
 export function generatePaymentReminder(borrowerName: string, currentBalance: number): string {
   const formattedBalance = currentBalance.toFixed(2);
-  return `Hi ${borrowerName}, paalala lang po sa inyong kasalukuyang balance na ₱${formattedBalance}. Salamat po!`;
+  return `Hi ${borrowerName}, this is a friendly reminder of your current balance of ₱${formattedBalance}. Thank you!`;
 }
